@@ -1334,58 +1334,62 @@ moves_loop:  // When in check, search starts here
 
         // Step 18. Compute and apply late moves reductions/extensions (LMR)
 
-        // Decrease reduction for PvNodes (*Scaler)
-        if (ss->ttPv)
-            r -= 3188 + PvNode * 986 + (is_valid(ttData.value) && ttData.value > alpha) * 889
-               + (ttData.depth >= depth) * (834 + cutNode * 933);
+        if (PvNode || depth > 1)
+        {
+            // Decrease reduction for PvNodes (*Scaler)
+            if (ss->ttPv)
+                r -= 3188 + PvNode * 986 + (is_valid(ttData.value) && ttData.value > alpha) * 889
+                   + (ttData.depth >= depth) * (834 + cutNode * 933);
 
-        // Base reduction offset to compensate for other tweaks
-        r += 696;
+            // Base reduction offset to compensate for other tweaks
+            r += 696;
 
-        r -= moveCount * 70;
-        r -= std::abs(correctionValue) / 25622;
+            r -= moveCount * 70;
+            r -= std::abs(correctionValue) / 25622;
 
-        // Increase reduction for cut nodes
-        if (cutNode)
-            r += 4267 + 1031 * !ttData.move;
+            // Increase reduction for cut nodes
+            if (cutNode)
+                r += 4267 + 1031 * !ttData.move;
 
-        // Increase reduction if ttMove is a capture
-        if (ttCapture)
-            r += 1057;
+            // Increase reduction if ttMove is a capture
+            if (ttCapture)
+                r += 1057;
 
-        // Increase reduction if next ply has a lot of fail high
-        if ((ss + 1)->cutoffCnt > 1)
-            r += 257 + 1061 * ((ss + 1)->cutoffCnt > 2) + 1154 * allNode;
+            // Increase reduction if next ply has a lot of fail high
+            if ((ss + 1)->cutoffCnt > 1)
+                r += 257 + 1061 * ((ss + 1)->cutoffCnt > 2) + 1154 * allNode;
 
-        // For first picked move (ttMove) reduce reduction
-        else if (move == ttData.move)
-            r -= 1909;
+            // For first picked move (ttMove) reduce reduction
+            else if (move == ttData.move)
+                r -= 1909;
 
-        if (capture)
-            ss->statScore = (973 * int(PieceValue[pos.captured_piece()])
-                             + 124
-                                 * captureHistory[movedPiece][move.to_sq()][ss->captureToAttacked]
-                                                 [type_of(pos.captured_piece())])
-                          / 128;
-        else
-            ss->statScore =
-              (2236 * mainHistory[us][move.raw()] + 1160 * (*contHist[0])[movedPiece][move.to_sq()]
-               + 1082 * (*contHist[1])[movedPiece][move.to_sq()])
-              / 1024;
+            if (capture)
+                ss->statScore =
+                  (973 * int(PieceValue[pos.captured_piece()])
+                   + 124
+                       * captureHistory[movedPiece][move.to_sq()][ss->captureToAttacked]
+                                       [type_of(pos.captured_piece())])
+                  / 128;
+            else
+                ss->statScore = (2236 * mainHistory[us][move.raw()]
+                                 + 1160 * (*contHist[0])[movedPiece][move.to_sq()]
+                                 + 1082 * (*contHist[1])[movedPiece][move.to_sq()])
+                              / 1024;
 
-        // Decrease/increase reduction for moves with a good/bad history
-        r -= ss->statScore * 429 / 4096;
+            // Decrease/increase reduction for moves with a good/bad history
+            r -= ss->statScore * 429 / 4096;
 
-        if (!capture && !is_decisive(alpha))
-            r += 3 * std::clamp(alpha - eval, -64, 96);
+            if (!capture && !is_decisive(alpha))
+                r += 3 * std::clamp(alpha - eval, -64, 96);
 
-        // Scale up reductions for expected ALL nodes
-        if (allNode)
-            r += r * 268 / (256 * depth + 286);
+            // Scale up reductions for expected ALL nodes
+            if (allNode)
+                r += r * 268 / (256 * depth + 286);
 
-        // When seeking a mate, reduce non-checking moves more and checking moves less
-        if (seekMate && r > 0)
-            r += (givesCheck ? -r : r) / 4;
+            // When seeking a mate, reduce non-checking moves more and checking moves less
+            if (seekMate && r > 0)
+                r += (givesCheck ? -r : r) / 4;
+        }
 
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
