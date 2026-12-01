@@ -130,8 +130,17 @@ using ButterflyHistory = Stats<i16, 7183, COLOR_NB, UINT_16_HISTORY_SIZE>;
 // to improve move ordering near the root
 using LowPlyHistory = Stats<i16, 7183, LOW_PLY_HISTORY_SIZE, UINT_16_HISTORY_SIZE>;
 
+using CaptureHistoryEntry = StatsEntry<i16, 10692>;
+
 // CapturePieceToHistory is addressed by a move's [piece][to][attacked to][captured piece type]
-using CapturePieceToHistory = Stats<i16, 10692, PIECE_NB, SQUARE_NB, 2, PIECE_TYPE_NB>;
+using CapturePieceToHistory =
+  MultiArray<CaptureHistoryEntry, PIECE_NB, SQUARE_NB, 2, PIECE_TYPE_NB>;
+
+template<typename History>
+auto& capture_entry(History& history, const Position& pos, Move m, Bitboard threats) {
+    const Square to = m.to_sq();
+    return history[pos.moved_piece(m)][to][bool(threats & to)][type_of(pos.piece_on(to))];
+}
 
 // PieceToHistory is like ButterflyHistory but is addressed by a move's [piece][to]
 using PieceToHistory = AtomicStats<i16, 30000, PIECE_NB, SQUARE_NB>;
