@@ -172,7 +172,7 @@ Value Network::evaluate(const Position&    pos,
 
     featureTransformer.transform(pos, accumulatorStack, cache, transformedFeatures, nnzInfo);
     const auto positional = network[bucket].propagate(transformedFeatures, nnzInfo);
-    return static_cast<Value>(positional / OutputScale);
+    return static_cast<Value>(positional);
 }
 
 
@@ -241,7 +241,7 @@ NnueEvalTrace Network::trace_evaluate(const Position&    pos,
     for (IndexType b = 0; b < storedLayerStacks; ++b)
     {
         const auto positional = network[b].propagate(transformedFeatures, nnzInfo);
-        t.positional[b]       = static_cast<Value>(positional / OutputScale);
+        t.positional[b]       = static_cast<Value>(positional);
     }
 
     return t;
