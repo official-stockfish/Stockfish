@@ -19,6 +19,7 @@
 #include "movepick.h"
 
 #include <cassert>
+#include <cstring>
 #include <limits>
 
 #include "bitboard.h"
@@ -86,6 +87,37 @@ struct MoveSorter {
         write(8, _mm512_setr_epi32(8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31));
     }
 };
+#else
+struct MoveSorter {
+    static constexpr int MAX_ELEMENTS = 32;
+
+    int     values[MAX_ELEMENTS];
+    ExtMove moves[MAX_ELEMENTS];
+
+    MoveSorter() {
+        for (int& v : values)
+            v = std::numeric_limits<int>::min();
+    }
+
+    void write_sorted(ExtMove* dst, isize count) {
+        assert(count <= MAX_ELEMENTS);
+
+        if (count < MAX_ELEMENTS)
+            values[count] = std::numeric_limits<int>::min();
+
+        for (int i = 0; i < count; ++i)
+        {
+            const int v    = values[i];
+            int       rank = 0;
+
+            assert(v > std::numeric_limits<int>::min());
+            for (int j = 0; j < MAX_ELEMENTS; ++j)
+                rank += values[j] > v - (j < i);
+
+            dst[rank] = moves[i];
+        }
+    }
+};
 #endif
 
 
@@ -110,8 +142,30 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
             *p = *sortedEnd++;
         }
     sorter.write_sorted(begin, sortedEnd - begin);
-    // Use scalar implementation for any remaining elements
+#else
+    MoveSorter sorter;
+    isize      count = 0;
+    for (; p < end && count < MoveSorter::MAX_ELEMENTS; ++p)
+    {
+        const bool keep = p->value >= limit;
+        const u64  mask = -u64(keep);
+        u64        cur, front;
+
+        static_assert(sizeof(ExtMove) == sizeof(u64));
+        std::memcpy(&cur, static_cast<const void*>(p), sizeof(u64));
+        std::memcpy(&front, static_cast<const void*>(begin + count), sizeof(u64));
+
+        sorter.values[count] = p->value;
+        sorter.moves[count]  = *p;
+
+        cur ^= (cur ^ front) & mask;
+        std::memcpy(static_cast<void*>(p), &cur, sizeof(u64));
+        count += keep;
+    }
+    sorter.write_sorted(begin, count);
+    sortedEnd = begin + count;
 #endif
+    // Use scalar implementation for any remaining elements
 
     for (; p < end; ++p)
         if (p->value >= limit)
