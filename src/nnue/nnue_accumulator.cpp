@@ -159,7 +159,7 @@ bool AccumulatorStack::try_hybrid_update(Color                     perspective,
     const Square oldKsq   = dirtyPiece.pc == make_piece(perspective, KING) ? dirtyPiece.from : ksq;
     const int    oldBlock = target.blockBefore[perspective];
 
-    if ((int(oldKsq) & 0b100) != (int(ksq) & 0b100) || (oldKsq == ksq && oldBlock == psqBlock))
+    if (((int(oldKsq) ^ int(ksq)) & FILE_E) || (oldKsq == ksq && oldBlock == psqBlock))
         return false;
 
     if (!accumulators[idx - 1].computed[perspective])
@@ -982,7 +982,7 @@ void update_accumulator_hybrid(Color                               perspective,
                                AccumulatorCaches&                  cache) {
 
     assert(oldKsq != ksq || oldBlock != psqBlock);
-    assert((int(oldKsq) & 0b100) == (int(ksq) & 0b100));
+    assert(((int(oldKsq) ^ int(ksq)) & FILE_E) == 0);
     assert(computed.computed[perspective]);
     assert(!target.computed[perspective]);
 
