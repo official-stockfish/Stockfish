@@ -45,49 +45,6 @@ enum Stages : i8 {
 
 namespace {
 
-#ifdef USE_AVX512
-// Sorts up to 16 moves.
-struct MoveSorter {
-    static constexpr int MAX_ELEMENTS = 16;
-
-    // Set the uninitialized move values to INT_MIN, so that they sort less than any other move
-    __m512i sortedValues = _mm512_set1_epi32(std::numeric_limits<int>::min());
-    __m512i sortedMoves  = _mm512_setzero_si512();
-
-    void insert(const ExtMove& m) {
-        const __m512i move  = _mm512_set1_epi32(m.raw());
-        const __m512i value = _mm512_set1_epi32(m.value);
-
-        assert(m.value > std::numeric_limits<int>::min());
-        const u16 below = _mm512_cmplt_epi32_mask(sortedValues, value);
-
-        // min picks the new score at the insertion point and the previous lane's score after it.
-        const __m512i predecessors = _mm512_alignr_epi32(sortedValues, value, 15);
-        sortedValues = _mm512_mask_min_epi32(sortedValues, below, value, predecessors);
-        sortedMoves  = _mm512_mask_expand_epi32(move, _kadd_mask16(below, -1), sortedMoves);
-    }
-
-    void write_sorted(ExtMove* moves, isize count) const {
-        static_assert(sizeof(ExtMove) == 8);
-        assert(count <= MAX_ELEMENTS);
-
-        // Because values and moves are stored separately, we need to reassemble the ExtMoves
-        auto write = [&](int offset, const __m512i indices) {
-            const isize storeCount = count - offset;
-
-            if (storeCount > 0)
-            {
-                const __m512i extMoves =
-                  _mm512_permutex2var_epi32(sortedMoves, indices, sortedValues);
-                _mm512_mask_storeu_epi64(moves + offset, (1 << storeCount) - 1, extMoves);
-            }
-        };
-
-        write(0, _mm512_setr_epi32(0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23));
-        write(8, _mm512_setr_epi32(8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31));
-    }
-};
-#else
 struct MoveSorter {
     static constexpr int MAX_ELEMENTS = 32;
 
@@ -118,7 +75,6 @@ struct MoveSorter {
         }
     }
 };
-#endif
 
 
 // Sort moves in descending order up to and including a given limit.
@@ -130,19 +86,6 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 
     ExtMove *sortedEnd = begin, *p = begin;
 
-#ifdef USE_AVX512
-    MoveSorter sorter;
-    for (; p < end; ++p)
-        if (p->value >= limit)
-        {
-            if (sortedEnd - begin >= MoveSorter::MAX_ELEMENTS)  // sorter full
-                break;
-
-            sorter.insert(*p);
-            *p = *sortedEnd++;
-        }
-    sorter.write_sorted(begin, sortedEnd - begin);
-#else
     MoveSorter sorter;
     isize      count = 0;
     for (; p < end && count < MoveSorter::MAX_ELEMENTS; ++p)
@@ -164,9 +107,8 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
     }
     sorter.write_sorted(begin, count);
     sortedEnd = begin + count;
-#endif
-    // Use scalar implementation for any remaining elements
 
+    // Use scalar implementation for any remaining elements
     for (; p < end; ++p)
         if (p->value >= limit)
         {
