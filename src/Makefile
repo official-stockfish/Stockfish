@@ -698,19 +698,6 @@ ifneq ($(OS),Android)
 		ifneq ($(COMP),ndk)
 		ifneq ($(arch),wasm32)
 			LDFLAGS += -lpthread
-
-			add_lrt = yes
-			ifeq ($(target_windows),yes)
-				add_lrt = no
-			endif
-
-			ifeq ($(TARGET_KERNEL),Darwin)
-				add_lrt = no
-			endif
-
-			ifeq ($(add_lrt),yes)
-				LDFLAGS += -lrt
-			endif
 		endif
 		endif
 	endif
@@ -1503,7 +1490,7 @@ else ifeq ($(TARGET_KERNEL),Linux)
   ifeq ($(COMP),ndk)
     UNIVERSAL_FINAL_FLAGS += -static
   else
-    UNIVERSAL_FINAL_FLAGS += -lrt -lpthread
+    UNIVERSAL_FINAL_FLAGS += -lpthread
   endif
 else    # windows
   UNIVERSAL_FINAL_FLAGS += -Wl,--allow-multiple-definition -static
