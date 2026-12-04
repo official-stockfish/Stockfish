@@ -1,9 +1,13 @@
 # Files from build
 **/*.o
 **/*.s
+src/**/.*.o.cmd
+src/**/.*.o.cmd.tmp
+src/.stockfish*.cmd
+src/.stockfish*.cmd.tmp
 src/.depend
-.build_sha.txt
-.build_date.txt
+src/temp_builds
+src/universal/network_dump.inc
 
 # Built binary
 src/stockfish*

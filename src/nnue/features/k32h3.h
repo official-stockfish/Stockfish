@@ -16,12 +16,12 @@
   along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-//Definition of input features HalfKP of NNUE evaluation function
+//Definition of input features K32H3 of NNUE evaluation function
 
-#ifndef NNUE_FEATURES_HALF_KA_V2_HM_H_INCLUDED
-#define NNUE_FEATURES_HALF_KA_V2_HM_H_INCLUDED
+#ifndef NNUE_FEATURES_K32H3_H_INCLUDED
+#define NNUE_FEATURES_K32H3_H_INCLUDED
 
-#include <cstdint>
+#include <array>
 
 #include "../../misc.h"
 #include "../../types.h"
@@ -33,9 +33,9 @@ class Position;
 
 namespace Stockfish::Eval::NNUE::Features {
 
-// Feature HalfKAv2_hm: Combination of the position of own king and the
-// position of pieces. Position mirrored such that king is always on e..h files.
-class HalfKAv2_hm {
+// Feature K32H3: Combination of the position of own king (32 buckets), a piece-square block (3 states)
+// and piece-square positions. Position mirrored such that king is always on e..h files.
+class K32H3 {
 
     // Unique number for each piece type on each square
     enum {
@@ -54,7 +54,7 @@ class HalfKAv2_hm {
         PS_NB       = 11 * SQUARE_NB
     };
 
-    static constexpr IndexType PieceSquareIndex[COLOR_NB][PIECE_NB] = {
+    alignas(64) static constexpr u16 PieceSquareIndex[COLOR_NB][PIECE_NB] = {
       // Convention: W - us, B - them
       // Viewed from other side, W and B are reversed
       {PS_NONE, PS_W_PAWN, PS_W_KNIGHT, PS_W_BISHOP, PS_W_ROOK, PS_W_QUEEN, PS_KING, PS_NONE,
@@ -63,15 +63,31 @@ class HalfKAv2_hm {
        PS_NONE, PS_W_PAWN, PS_W_KNIGHT, PS_W_BISHOP, PS_W_ROOK, PS_W_QUEEN, PS_KING, PS_NONE}};
 
    public:
-    // Feature name
-    static constexpr const char* Name = "HalfKAv2_hm(Friend)";
-
     // Hash value embedded in the evaluation file
-    static constexpr std::uint32_t HashValue = 0x7f234cb8u;
+    static constexpr u32 HashValue = 0xab005cefu;
 
-    // Number of feature dimensions
-    static constexpr IndexType Dimensions =
-      static_cast<IndexType>(SQUARE_NB) * static_cast<IndexType>(PS_NB) / 2;
+    // Piece-square block of a perspective, in order of increasing heavy material:
+    //   0: no rook or queen on the board,
+    //   1: some rook or queen on the board, but the opponent has no queen,
+    //   2: the opponent has a queen.
+    static constexpr int NumBlocks = 3;
+
+    // Block of each perspective
+    using BlockState = std::array<u8, COLOR_NB>;
+
+    static int        block(const Position& pos, Color perspective);
+    static BlockState block_state(const Position& pos);
+
+    // Number of features per block (22,528 piece-squares)
+    static constexpr IndexType BlockDimensions =
+      static_cast<IndexType>(SQUARE_NB / 2) * static_cast<IndexType>(PS_NB);
+
+    static constexpr IndexType block_offset(int block) {
+        return IndexType(block) * BlockDimensions;
+    }
+
+    // Number of feature dimensions (67,584 piece-squares)
+    static constexpr IndexType Dimensions = NumBlocks * BlockDimensions;
 
 #define B(v) (v * PS_NB)
     // clang-format off
@@ -87,23 +103,10 @@ class HalfKAv2_hm {
     };
     // clang-format on
 #undef B
-    // clang-format off
-    // Orient a square according to perspective (rotates by 180 for black)
-    static constexpr IndexType OrientTBL[SQUARE_NB] = {
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1,
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1,
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1,
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1,
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1,
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1,
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1,
-        SQ_H1, SQ_H1, SQ_H1, SQ_H1, SQ_A1, SQ_A1, SQ_A1, SQ_A1 ,
-    };
-    // clang-format on
 
     // Maximum number of simultaneously active features.
     static constexpr IndexType MaxActiveDimensions = 32;
-    using IndexList                                = ValueList<IndexType, MaxActiveDimensions>;
+    using IndexList                                = ValueList<u16, MaxActiveDimensions>;
     using DiffType                                 = DirtyPiece;
 
 #if defined(USE_AVX512ICL)
@@ -118,23 +121,20 @@ class HalfKAv2_hm {
                               IndexList&                          added);
 #endif
 
-    // Index of a feature for a given king position and another piece on some square
-
+    // Index of a feature within its block for a given king position and another piece
+    // on some square
     static IndexType make_index(Color perspective, Square s, Piece pc, Square ksq);
-
-    // Get a list of indices for active features
-
-    static void append_active_indices(Color perspective, const Position& pos, IndexList& active);
 
     // Get a list of indices for recently changed features
     static void append_changed_indices(
       Color perspective, Square ksq, const DiffType& diff, IndexList& removed, IndexList& added);
 
-    // Returns whether the change stored in this DirtyPiece means
-    // that a full accumulator refresh is required.
-    static bool requires_refresh(const DiffType& diff, Color perspective);
+    // Returns whether the change stored in this DirtyPiece means that a full
+    // accumulator refresh is required
+    static bool
+    requires_refresh(const DiffType& diff, Color perspective, int blockBefore, int blockAfter);
 };
 
 }  // namespace Stockfish::Eval::NNUE::Features
 
-#endif  // #ifndef NNUE_FEATURES_HALF_KA_V2_HM_H_INCLUDED
+#endif  // #ifndef NNUE_FEATURES_K32H3_H_INCLUDED

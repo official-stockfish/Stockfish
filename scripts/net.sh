@@ -74,5 +74,11 @@ fetch_network() {
   return 1
 }
 
-fetch_network EvalFileDefaultNameBig &&
-  fetch_network EvalFileDefaultNameSmall
+fetch_network EvalFileDefaultName || exit 1
+
+if [ "$1" = "0" ]; then
+    DUMP_FILE=universal/network_dump.inc
+    echo -n '"' > $DUMP_FILE
+    hexdump -v -e '"\\" "x" 1/1 "%02X"' "$(get_nnue_filename EvalFileDefaultName)" >> $DUMP_FILE
+    echo -n '"' >> $DUMP_FILE
+fi
