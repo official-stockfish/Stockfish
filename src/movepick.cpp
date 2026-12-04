@@ -45,8 +45,58 @@ enum Stages : i8 {
 
 namespace {
 
+#ifdef USE_AVX512
+// Sorts up to 16 moves.
+struct MoveSorter {
+    static constexpr int MAX_ELEMENTS = 16;
+
+    // Set the uninitialized move values to INT_MIN, so that they sort less than any other move
+    __m512i sortedValues = _mm512_set1_epi32(std::numeric_limits<int>::min());
+    __m512i sortedMoves  = _mm512_setzero_si512();
+
+    void insert(const ExtMove& m) {
+        const __m512i move  = _mm512_set1_epi32(m.raw());
+        const __m512i value = _mm512_set1_epi32(m.value);
+
+        assert(m.value > std::numeric_limits<int>::min());
+        const u16 below = _mm512_cmplt_epi32_mask(sortedValues, value);
+
+        // min picks the new score at the insertion point and the previous lane's score after it.
+        const __m512i predecessors = _mm512_alignr_epi32(sortedValues, value, 15);
+        sortedValues = _mm512_mask_min_epi32(sortedValues, below, value, predecessors);
+        sortedMoves  = _mm512_mask_expand_epi32(move, _kadd_mask16(below, -1), sortedMoves);
+    }
+
+    void write_sorted(ExtMove* moves, isize count) const {
+        static_assert(sizeof(ExtMove) == 8);
+        assert(count <= MAX_ELEMENTS);
+
+        // Because values and moves are stored separately, we need to reassemble the ExtMoves
+        auto write = [&](int offset, const __m512i indices) {
+            const isize storeCount = count - offset;
+
+            if (storeCount > 0)
+            {
+                const __m512i extMoves =
+                  _mm512_permutex2var_epi32(sortedMoves, indices, sortedValues);
+                _mm512_mask_storeu_epi64(moves + offset, (1 << storeCount) - 1, extMoves);
+            }
+        };
+
+        write(0, _mm512_setr_epi32(0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23));
+        write(8, _mm512_setr_epi32(8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31));
+    }
+};
+#elif defined(__GNUC__) && (defined(USE_SSE2) || defined(USE_NEON))
 struct MoveSorter {
     static constexpr int MAX_ELEMENTS = 32;
+
+    #ifdef USE_AVX2
+    typedef int Vec __attribute__((vector_size(32)));
+    #else
+    typedef int Vec __attribute__((vector_size(16)));
+    #endif
+    static constexpr int LANES = sizeof(Vec) / sizeof(int);
 
     int     values[MAX_ELEMENTS];
     ExtMove moves[MAX_ELEMENTS];
@@ -56,25 +106,50 @@ struct MoveSorter {
             v = std::numeric_limits<int>::min();
     }
 
+    template<int N>
+    void write_ranked(ExtMove* dst, int n) const {
+        constexpr int CHUNKS = N / LANES;
+        Vec           vals[CHUNKS], index[CHUNKS];
+
+        for (int k = 0; k < CHUNKS; ++k)
+        {
+            std::memcpy(&vals[k], values + k * LANES, sizeof(Vec));
+            for (int l = 0; l < LANES; ++l)
+                index[k][l] = k * LANES + l;
+        }
+
+        for (int i = 0; i < n; ++i)
+        {
+            const int v     = values[i];
+            Vec       above = {};
+
+            assert(v > std::numeric_limits<int>::min());
+            for (int k = 0; k < CHUNKS; ++k)
+                above -= vals[k] > v + (index[k] < i);
+
+            int rank = 0;
+            for (int l = 0; l < LANES; ++l)
+                rank += above[l];
+
+            dst[rank] = moves[i];
+        }
+    }
+
     void write_sorted(ExtMove* dst, isize count) {
         assert(count <= MAX_ELEMENTS);
 
         if (count < MAX_ELEMENTS)
             values[count] = std::numeric_limits<int>::min();
 
-        for (int i = 0; i < count; ++i)
-        {
-            const int v    = values[i];
-            int       rank = 0;
-
-            assert(v > std::numeric_limits<int>::min());
-            for (int j = 0; j < MAX_ELEMENTS; ++j)
-                rank += values[j] > v - (j < i);
-
-            dst[rank] = moves[i];
-        }
+        if (count <= 8)
+            write_ranked<8>(dst, int(count));
+        else if (count <= 16)
+            write_ranked<16>(dst, int(count));
+        else
+            write_ranked<32>(dst, int(count));
     }
 };
+#endif
 
 
 // Sort moves in descending order up to and including a given limit.
@@ -86,29 +161,36 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 
     ExtMove *sortedEnd = begin, *p = begin;
 
+#ifdef USE_AVX512
+    MoveSorter sorter;
+    for (; p < end; ++p)
+        if (p->value >= limit)
+        {
+            if (sortedEnd - begin >= MoveSorter::MAX_ELEMENTS)  // sorter full
+                break;
+
+            sorter.insert(*p);
+            *p = *sortedEnd++;
+        }
+    sorter.write_sorted(begin, sortedEnd - begin);
+    // Use scalar implementation for any remaining elements
+#elif defined(__GNUC__) && (defined(USE_SSE2) || defined(USE_NEON))
     MoveSorter sorter;
     isize      count = 0;
     for (; p < end && count < MoveSorter::MAX_ELEMENTS; ++p)
     {
         const bool keep = p->value >= limit;
-        const u64  mask = -u64(keep);
-        u64        cur, front;
-
-        static_assert(sizeof(ExtMove) == sizeof(u64));
-        std::memcpy(&cur, static_cast<const void*>(p), sizeof(u64));
-        std::memcpy(&front, static_cast<const void*>(begin + count), sizeof(u64));
 
         sorter.values[count] = p->value;
         sorter.moves[count]  = *p;
 
-        cur ^= (cur ^ front) & mask;
-        std::memcpy(static_cast<void*>(p), &cur, sizeof(u64));
+        *p = p[(begin + count - p) & -isize(keep)];
         count += keep;
     }
     sorter.write_sorted(begin, count);
     sortedEnd = begin + count;
+#endif
 
-    // Use scalar implementation for any remaining elements
     for (; p < end; ++p)
         if (p->value >= limit)
         {
