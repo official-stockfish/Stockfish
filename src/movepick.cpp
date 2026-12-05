@@ -19,7 +19,7 @@
 #include "movepick.h"
 
 #include <cassert>
-#include <cstring>
+#include <cstring>  // IWYU pragma: keep
 #include <limits>
 
 #include "bitboard.h"
@@ -125,7 +125,7 @@ struct MoveSorter {
 
             assert(v > std::numeric_limits<int>::min());
             for (int k = 0; k < CHUNKS; ++k)
-                above -= vals[k] > v + (index[k] < i);
+                above -= Vec(vals[k] > v + Vec(index[k] < i));
 
             int rank = 0;
             for (int l = 0; l < LANES; ++l)
