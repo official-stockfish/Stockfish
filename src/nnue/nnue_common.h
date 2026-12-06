@@ -62,7 +62,7 @@ using WeightType       = i8;
 using IndexType        = u32;
 
 // Version of the evaluation file
-constexpr u32 Version = 0x6A448AFAu;
+constexpr u32 Version = 0x4ED1BEF8;
 
 // Constant used in evaluation value calculation
 constexpr int WeightScaleBits = 6;
@@ -105,13 +105,13 @@ constexpr IntType ceil_to_multiple(IntType n, IntType base) {
 // necessary to return a result with the byte ordering of the compiling machine.
 template<typename IntType>
 inline IntType read_little_endian(std::istream& stream) {
-    IntType result;
+    IntType result{};
 
     if (IsLittleEndian)
         stream.read(reinterpret_cast<char*>(&result), sizeof(IntType));
     else
     {
-        u8                            u[sizeof(IntType)];
+        u8                            u[sizeof(IntType)]{};
         std::make_unsigned_t<IntType> v = 0;
 
         stream.read(reinterpret_cast<char*>(u), sizeof(IntType));
