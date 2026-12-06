@@ -29,6 +29,7 @@
 
 #include "../position.h"
 #include "../types.h"
+#include "huffman.h"
 #include "nnue_accumulator.h"
 #include "nnue_architecture.h"
 #include "nnue_common.h"
@@ -198,16 +199,19 @@ class FeatureTransformer {
 
     // Read network parameters
     bool read_parameters(std::istream& stream) {
-        read_little_endian(stream, biases.data(), HalfDimensions);
+        read_huffman<BiasType>(stream, biases.data(), HalfDimensions);
 
-        read_little_endian(stream, threatWeightData(), ThreatWeightSize);
-        read_little_endian(stream, pawnPairWeightData(), PairWeightSize);
+        read_huffman<ThreatWeightType>(stream, threatWeightData(), ThreatWeightSize);
+        read_huffman<ThreatWeightType>(stream, pawnPairWeightData(), PairWeightSize);
 
-        read_little_endian(stream, weights.data(), weights.size());
+        read_huffman<WeightType>(stream, weights.data(), weights.size());
+
+        if (!stream)
+            return false;
 
         permute_weights();
 
-        return !stream.fail();
+        return true;
     }
 
     // Write network parameters
@@ -216,12 +220,12 @@ class FeatureTransformer {
 
         copy->unpermute_weights();
 
-        write_little_endian(stream, copy->biases.data(), HalfDimensions);
+        write_huffman<BiasType>(stream, copy->biases.data(), HalfDimensions);
 
-        write_little_endian(stream, copy->threatWeightData(), ThreatWeightSize);
-        write_little_endian(stream, copy->pawnPairWeightData(), PairWeightSize);
+        write_huffman<ThreatWeightType>(stream, copy->threatWeightData(), ThreatWeightSize);
+        write_huffman<ThreatWeightType>(stream, copy->pawnPairWeightData(), PairWeightSize);
 
-        write_little_endian(stream, copy->weights.data(), copy->weights.size());
+        write_huffman<WeightType>(stream, copy->weights.data(), copy->weights.size());
 
         return !stream.fail();
     }
