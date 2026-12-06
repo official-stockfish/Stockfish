@@ -1462,7 +1462,7 @@ moves_loop:  // When in check, search starts here
             // Extend 1-move PVs and moves from transposition table if we are
             // about to dive into qsearch. Decisive score handling improves
             // mate finding and retrograde analysis.
-            if ((rootNode && rootDepth >= 2)
+            if (rootNode
                 || (move == ttData.move
                     && ((is_valid(ttData.value) && is_decisive(ttData.value) && ttData.depth > 0)
                         || ttData.depth > 1)))
