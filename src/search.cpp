@@ -70,7 +70,7 @@ using namespace Search;
 
 namespace {
 
-constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
+constexpr u32 NODES_LIMIT_OUTPUT = 10'000'000;
 
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
