@@ -61,13 +61,6 @@ void update_accumulator_refresh_cache(Color                     perspective,
                                       AccumulatorState&         accumulatorState,
                                       AccumulatorCaches&        cache);
 
-void update_accumulator_hybrid(Color                     perspective,
-                               const Position&           pos,
-                               const FeatureTransformer& featureTransformer,
-                               AccumulatorState&         target,
-                               const AccumulatorState&   computed,
-                               AccumulatorCaches&        cache);
-
 }
 
 const AccumulatorState& AccumulatorStack::latest() const noexcept { return accumulators[size - 1]; }
@@ -120,27 +113,12 @@ void AccumulatorStack::evaluate_side(Color                     perspective,
                                      AccumulatorCaches&        cache,
                                      usize                     last_usable_accum) noexcept {
 
-    constexpr int MIN_PC_COUNT_HYBRID = 15;
-
-    if (accumulators[last_usable_accum].computed[perspective])
+    if (accumulators[last_usable_accum].computed[perspective]
+        || try_hybrid_update(perspective, pos, featureTransformer, cache, last_usable_accum))
         forward_update_incremental(perspective, pos, featureTransformer, last_usable_accum);
 
     else
     {
-        const auto& dirtyPiece = latest().dirtyPiece;
-
-        if (dirtyPiece.pc == make_piece(perspective, KING)
-            && latest().blockBefore[perspective] == PSQFeatureSet::block(pos, perspective)
-            && accumulators[size - 2].computed[perspective]
-            && pos.count<ALL_PIECES>() >= MIN_PC_COUNT_HYBRID
-            && ((int(dirtyPiece.from) & 0b100) == (int(dirtyPiece.to) & 0b100))
-            && dirtyPiece.add_sq == SQ_NONE)  // excludes castling
-        {
-            update_accumulator_hybrid(perspective, pos, featureTransformer, mut_latest(),
-                                      accumulators[size - 2], cache);
-            return;
-        }
-
         update_accumulator_refresh_cache(perspective, featureTransformer, pos, mut_latest(), cache);
         backward_update_incremental(perspective, pos, featureTransformer, last_usable_accum);
     }
@@ -150,11 +128,16 @@ void AccumulatorStack::evaluate_side(Color                     perspective,
 // state just after a change that requires full refresh.
 usize AccumulatorStack::find_last_usable_accumulator(Color           perspective,
                                                      const Position& pos) const noexcept {
+    return find_last_usable_accumulator(perspective, PSQFeatureSet::block(pos, perspective),
+                                        size - 1);
+}
 
-    // All traversed states must use the current block.
-    const int psqBlock = PSQFeatureSet::block(pos, perspective);
+usize AccumulatorStack::find_last_usable_accumulator(Color perspective,
+                                                     int   psqBlock,
+                                                     usize idx) const noexcept {
 
-    for (usize curr_idx = size - 1; curr_idx > 0; curr_idx--)
+    // All traversed states must use the same block.
+    for (usize curr_idx = idx; curr_idx > 0; curr_idx--)
     {
         if (accumulators[curr_idx].computed[perspective])
             return curr_idx;
@@ -176,17 +159,27 @@ void AccumulatorStack::forward_update_incremental(Color                     pers
                                                   const FeatureTransformer& featureTransformer,
                                                   const usize               begin) noexcept {
 
-    assert(begin < accumulators.size());
-    assert(accumulators[begin].computed[perspective]);
-
-    const Square ksq      = pos.square<KING>(perspective);
-    const int    psqBlock = PSQFeatureSet::block(pos, perspective);
-
-    for (usize next = begin + 1; next < size; next++)
-        update_accumulator_incremental<true>(perspective, featureTransformer, ksq, psqBlock,
-                                             accumulators[next], accumulators[next - 1]);
+    forward_update_incremental(perspective, pos.square<KING>(perspective),
+                               PSQFeatureSet::block(pos, perspective), featureTransformer, begin,
+                               size);
 
     assert(latest().computed[perspective]);
+}
+
+void AccumulatorStack::forward_update_incremental(Color                     perspective,
+                                                  Square                    ksq,
+                                                  int                       psqBlock,
+                                                  const FeatureTransformer& featureTransformer,
+                                                  const usize               begin,
+                                                  const usize               end) noexcept {
+
+    assert(begin < accumulators.size());
+    assert(end <= size);
+    assert(accumulators[begin].computed[perspective]);
+
+    for (usize next = begin + 1; next < end; next++)
+        update_accumulator_incremental<true>(perspective, featureTransformer, ksq, psqBlock,
+                                             accumulators[next], accumulators[next - 1]);
 }
 
 void AccumulatorStack::backward_update_incremental(Color                     perspective,
@@ -897,100 +890,29 @@ sf_always_inline void append_changed_psq_indices(Color                          
 #endif
 }
 
-// Updates accumulator for a king move, and also updates the accumulator cache
-// for the new king position.
-void update_accumulator_hybrid(Color                     perspective,
-                               const Position&           pos,
-                               const FeatureTransformer& featureTransformer,
-                               AccumulatorState&         target,
-                               const AccumulatorState&   computed,
-                               AccumulatorCaches&        cache) {
-    const auto& dirtyPiece = target.dirtyPiece;
+void undo_dirty_piece(const DirtyPiece&             dirtyPiece,
+                      std::array<Piece, SQUARE_NB>& pieces,
+                      Bitboard&                     pieceBB) {
+    if (dirtyPiece.to != SQ_NONE)
+    {
+        pieces[dirtyPiece.to] = NO_PIECE;
+        pieceBB &= ~square_bb(dirtyPiece.to);
+    }
 
-    assert(dirtyPiece.pc == make_piece(perspective, KING));
-    assert(dirtyPiece.to != SQ_NONE);
-    assert((int(dirtyPiece.from) & 0b100) == (int(dirtyPiece.to) & 0b100));
-    assert(computed.computed[perspective]);
-    assert(!target.computed[perspective]);
-
-    const Square oldKsq = dirtyPiece.from;
-    const Square newKsq = dirtyPiece.to;
-    assert(oldKsq != newKsq);
-
-    const auto& currentPieces  = pos.piece_array();
-    auto        previousPieces = currentPieces;  // copies 64 bytes!
-
-    Bitboard previousPieceBB = pos.pieces();
-
-    assert(previousPieces[newKsq] == dirtyPiece.pc);
+    if (dirtyPiece.add_sq != SQ_NONE)
+    {
+        pieces[dirtyPiece.add_sq] = NO_PIECE;
+        pieceBB &= ~square_bb(dirtyPiece.add_sq);
+    }
 
     if (dirtyPiece.remove_sq != SQ_NONE)
     {
-        assert(dirtyPiece.remove_sq == newKsq);
-        previousPieces[newKsq] = dirtyPiece.remove_pc;
-    }
-    else
-    {
-        previousPieces[newKsq] = NO_PIECE;
-        previousPieceBB &= ~square_bb(newKsq);
+        pieces[dirtyPiece.remove_sq] = dirtyPiece.remove_pc;
+        pieceBB |= square_bb(dirtyPiece.remove_sq);
     }
 
-    assert(previousPieces[oldKsq] == NO_PIECE);
-    previousPieces[oldKsq] = make_piece(perspective, KING);
-    previousPieceBB |= square_bb(oldKsq);
-
-    const int   psqBlock   = PSQFeatureSet::block(pos, perspective);
-    const auto& oldEntry   = cache[psqBlock][oldKsq][perspective];
-    auto&       newEntry   = cache[psqBlock][newKsq][perspective];
-    const auto* psqWeights = featureTransformer.psq_weights(psqBlock);
-
-    // "Remove" means we need to remove them from the cache entry,
-    // "Add" means add them to the entry to get the accumulator we want
-    PSQFeatureSet::IndexList oldRemove, oldAdd, newRemove, newAdd;
-
-    append_changed_psq_indices(perspective, oldKsq, oldEntry.pieces, oldEntry.pieceBB,
-                               previousPieces, previousPieceBB, oldRemove, oldAdd);
-    append_changed_psq_indices(perspective, newKsq, newEntry.pieces, newEntry.pieceBB,
-                               currentPieces, pos.pieces(), newRemove, newAdd);
-
-    ThreatFeatureSet::IndexList thrRemoved, thrAdded;  // also contain pp indices
-    const auto*                 threatPpBase = &featureTransformer.threatAndPpWeights[0];
-    IndexType                   pfStride     = FeatureTransformer::OutputDimensions;
-    ThreatFeatureSet::append_changed_indices(perspective, newKsq, target.dirtyThreats, thrRemoved,
-                                             thrAdded, threatPpBase, pfStride);
-    PairFeatureSet::append_changed_indices(perspective, newKsq, target.dirtyPawnPairs, thrRemoved,
-                                           thrAdded, threatPpBase, pfStride);
-
-    const auto& fromAcc = computed.accumulation[perspective];
-    auto&       toAcc   = target.accumulation[perspective];
-
-    for (IndexType j = 0; j < Dimensions; increment_index(j))
-    {
-        Tile acc = load_tile(j, newEntry.accumulation.data());
-
-        acc = apply_psq_features(j, acc, newRemove, newAdd, featureTransformer, psqWeights);
-
-        store_tile(j, newEntry.accumulation.data(), acc);
-
-        // adding the old accumulator adds (most of) the threats and pp weights that we need
-        acc = apply<+1>(j, acc, &fromAcc[j]);
-        // But we have added a whole bunch of psq weights for the wrong king bucket which
-        // we need to remove
-        // first we remove the cached psq accumulation for the old king position...
-        acc = apply<-1>(j, acc, &oldEntry.accumulation[j]);
-
-        // ... then we adjust
-        // The old entry's removed psq features have to be added back, its added ones removed
-        acc = apply_combined_features(j, acc, oldAdd, thrRemoved, oldRemove, thrAdded,
-                                      featureTransformer, psqWeights);
-
-        store_tile(j, toAcc.data(), acc);
-    }
-
-    newEntry.pieces  = currentPieces;
-    newEntry.pieceBB = pos.pieces();
-
-    target.computed[perspective] = true;
+    pieces[dirtyPiece.from] = dirtyPiece.pc;
+    pieceBB |= square_bb(dirtyPiece.from);
 }
 
 // HalfKA data comes from the Finny table entry, while the threats are built
@@ -1033,6 +955,122 @@ void update_accumulator_refresh_cache(Color                     perspective,
     }
 }
 
+}
+
+// Updates accumulator for a king move or a block change, and also updates the
+// accumulator cache for the old and new king position and block.
+bool AccumulatorStack::try_hybrid_update(Color                     perspective,
+                                         const Position&           pos,
+                                         const FeatureTransformer& featureTransformer,
+                                         AccumulatorCaches&        cache,
+                                         usize                     idx) noexcept {
+
+    constexpr int MIN_PC_COUNT_HYBRID = 15;
+
+    if (idx == 0 || pos.count<ALL_PIECES>() < MIN_PC_COUNT_HYBRID)
+        return false;
+
+    auto&       target     = accumulators[idx];
+    const auto& dirtyPiece = target.dirtyPiece;
+
+    const Square ksq      = pos.square<KING>(perspective);
+    const int    psqBlock = PSQFeatureSet::block(pos, perspective);
+    const Square oldKsq   = dirtyPiece.pc == make_piece(perspective, KING) ? dirtyPiece.from : ksq;
+    const int    oldBlock = target.blockBefore[perspective];
+
+    if (((int(oldKsq) ^ int(ksq)) & FILE_E) || (oldKsq == ksq && oldBlock == psqBlock))
+        return false;
+
+    if (!accumulators[idx - 1].computed[perspective])
+    {
+        const usize begin = find_last_usable_accumulator(perspective, oldBlock, idx - 1);
+
+        if (!accumulators[begin].computed[perspective])
+            return false;
+
+        forward_update_incremental(perspective, oldKsq, oldBlock, featureTransformer, begin, idx);
+    }
+
+    auto     pieces  = pos.piece_array();
+    Bitboard pieceBB = pos.pieces();
+
+    for (usize i = size - 1; i > idx; --i)
+        undo_dirty_piece(accumulators[i].dirtyPiece, pieces, pieceBB);
+
+    assert(accumulators[idx - 1].computed[perspective]);
+    assert(!target.computed[perspective]);
+
+    auto     previousPieces  = pieces;  // copies 64 bytes!
+    Bitboard previousPieceBB = pieceBB;
+    undo_dirty_piece(dirtyPiece, previousPieces, previousPieceBB);
+
+    auto&       oldEntry      = cache[oldBlock][oldKsq][perspective];
+    auto&       newEntry      = cache[psqBlock][ksq][perspective];
+    const auto* oldPsqWeights = featureTransformer.psq_weights(oldBlock);
+    const auto* psqWeights    = featureTransformer.psq_weights(psqBlock);
+
+    // "Remove" means we need to remove them from the cache entry,
+    // "Add" means add them to the entry to get the accumulator we want
+    PSQFeatureSet::IndexList oldRemove, oldAdd, newRemove, newAdd;
+
+    append_changed_psq_indices(perspective, oldKsq, oldEntry.pieces, oldEntry.pieceBB,
+                               previousPieces, previousPieceBB, oldRemove, oldAdd);
+    append_changed_psq_indices(perspective, ksq, newEntry.pieces, newEntry.pieceBB, pieces, pieceBB,
+                               newRemove, newAdd);
+
+    if (oldRemove.size() + oldAdd.size() > 0)
+    {
+        for (IndexType j = 0; j < Dimensions; increment_index(j))
+        {
+            Tile acc = load_tile(j, oldEntry.accumulation.data());
+
+            acc = apply_psq_features(j, acc, oldRemove, oldAdd, featureTransformer, oldPsqWeights);
+
+            store_tile(j, oldEntry.accumulation.data(), acc);
+        }
+
+        oldEntry.pieces  = previousPieces;
+        oldEntry.pieceBB = previousPieceBB;
+    }
+
+    ThreatFeatureSet::IndexList thrRemoved, thrAdded;  // also contain pp indices
+    const auto*                 threatPpBase = &featureTransformer.threatAndPpWeights[0];
+    IndexType                   pfStride     = FeatureTransformer::OutputDimensions;
+    ThreatFeatureSet::append_changed_indices(perspective, ksq, target.dirtyThreats, thrRemoved,
+                                             thrAdded, threatPpBase, pfStride);
+    PairFeatureSet::append_changed_indices(perspective, ksq, target.dirtyPawnPairs, thrRemoved,
+                                           thrAdded, threatPpBase, pfStride);
+
+    const auto& fromAcc = accumulators[idx - 1].accumulation[perspective];
+    auto&       toAcc   = target.accumulation[perspective];
+
+    for (IndexType j = 0; j < Dimensions; increment_index(j))
+    {
+        Tile acc = load_tile(j, newEntry.accumulation.data());
+
+        acc = apply_psq_features(j, acc, newRemove, newAdd, featureTransformer, psqWeights);
+
+        store_tile(j, newEntry.accumulation.data(), acc);
+
+        // adding the old accumulator adds (most of) the threats and pp weights that we need
+        acc = apply<+1>(j, acc, &fromAcc[j]);
+        // But we have added a whole bunch of psq weights for the wrong king bucket or
+        // block which we need to remove
+        // by removing the cached psq accumulation for the old king position and block
+        acc = apply<-1>(j, acc, &oldEntry.accumulation[j]);
+
+        acc = apply_threat_features<-1>(j, acc, thrRemoved, featureTransformer);
+        acc = apply_threat_features<+1>(j, acc, thrAdded, featureTransformer);
+
+        store_tile(j, toAcc.data(), acc);
+    }
+
+    newEntry.pieces  = pieces;
+    newEntry.pieceBB = pieceBB;
+
+    target.computed[perspective] = true;
+
+    return true;
 }
 
 }
