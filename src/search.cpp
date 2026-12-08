@@ -216,6 +216,9 @@ void Search::Worker::start_searching() {
     {
         main_manager()->updates.onUpdateNoMoves(
           {0, {rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW, rootPos}});
+        // Wait for "stop" or "ponderhit" in ponder and infinite mode (see below)
+        while (!threads.stop && (main_manager()->ponder || limits.infinite))
+        {}
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
         return;
     }
