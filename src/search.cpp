@@ -494,9 +494,35 @@ bool Search::Worker::iterative_deepening() {
                         rootMoves[i].inexactLower = true;
             }
 
-            // Sort the PV lines searched so far and update the GUI
-            std::stable_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
+            if (multiPV > 1)
+            {
+                // With rootInTB, tbRank may order rootMoves by DTZ: after a rep for wins,
+                // and for losses with drawing chances. For MultiPV analysis this can lead to
+                // a non-monotonic order of mate scores. So once search has proven a mate or
+                // mated-in score, we order such lines by mate score.
+                if (tbConfig.rootInTB)
+                {
+                    RootMove& searched = rootMoves[pvIdx];
+                    if (!searched.is_inexact())
+                    {
+                        assert(!((searched.tbRank >= 0 && is_mated(searched.score))
+                                 || (searched.tbRank <= 0 && is_mate(searched.score))));
+                        if (searched.tbRank > 0 && is_mate(searched.score))
+                            searched.tbRank = std::max(searched.tbRank, rootMoves[0].tbRank);
+                        else if (searched.tbRank < 0 && is_mated(searched.score))
+                            for (usize i = 0; i < multiPV; ++i)
+                                searched.tbRank = std::min(searched.tbRank, rootMoves[i].tbRank);
+                    }
+                    std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1,
+                                     [](const RootMove& a, const RootMove& b) {
+                                         return a.tbRank != b.tbRank ? a.tbRank > b.tbRank : a < b;
+                                     });
+                }
+                else
+                    std::stable_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
+            }
 
+            // Having sorted the PV lines searched so far, we update the GUI
             if (mainThread && !threads.stop && (pvIdx + 1 == multiPV || nodes > NODES_LIMIT_OUTPUT))
             {
                 main_manager()->output_pv(*this, threads, tt, rootDepth);
