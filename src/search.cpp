@@ -124,11 +124,15 @@ void update_correction_history(const Position& pos,
     constexpr int nonPawnWeight = 179;
     auto&         shared        = workerThread.sharedHistory;
 
+    // 1. Pawn correction history
     shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))] << bonus;
+    // 2. Minor piece correction history
     shared.minor_piece_correction_entry(pos).minor << bonus * 144 / 128;
+    // 3. Non-pawn correction history (both colors)
     shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite << bonus * nonPawnWeight / 128;
     shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack << bonus * nonPawnWeight / 128;
 
+    // 4. Continuation correction history (plies 2, 4, 6)
     if (m.is_ok())
     {
         const Square to = m.to_sq();
@@ -1659,11 +1663,14 @@ moves_loop:  // When in check, search starts here
         // multipliers larger than 900
         const int scaledBonus = std::min(148 * depth - 83, 1217) * bonusScale;
 
+        // 1. Continuation history bonus
         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq,
                                       scaledBonus * 286 / 16384);
 
+        // 2. Main history bonus
         mainHistory[~us][((ss - 1)->currentMove).raw()] << scaledBonus * 212 / 32768;
 
+        // 3. Pawn structure history bonus
         if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 329 / 8192;
     }
@@ -2039,9 +2046,10 @@ void update_all_stats(const Position& pos,
 
     if (!pos.capture_stage(bestMove))
     {
+        // 1. Bonus for the best quiet move
         update_quiet_histories(pos, ss, workerThread, bestMove, bonus * 903 / 1024);
 
-        // Decrease stats for all non-best quiet moves
+        // 2. Malus for non-best quiet moves searched
         int actualMalus = malus * 1168 / 1024;
         for (Move move : quietsSearched)
         {
@@ -2051,16 +2059,15 @@ void update_all_stats(const Position& pos,
     }
     else
     {
-        // Increase stats for the best move in case it was a capture move
+        // 3. Bonus for the best capture move
         capture_entry(captureHistory, pos, bestMove, threats) << bonus * 1423 / 1024;
     }
 
-    // Extra penalty for a quiet early move that was not a TT move in
-    // previous ply when it gets refuted.
+    // 4. Malus for refuted quiet move in the previous ply
     if ((ss - 1)->moveCount == 1 + (ss - 1)->ttHit && !pos.captured_piece())
         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 704 / 1024);
 
-    // Decrease stats for all non-best capture moves
+    // 5. Malus for non-best capture moves searched
     for (const Move move : capturesSearched)
         capture_entry(captureHistory, pos, move, threats) << -malus * 1380 / 1024;
 }
@@ -2100,13 +2107,17 @@ void update_quiet_histories(
   const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
 
     Color us = pos.side_to_move();
-    workerThread.mainHistory[us][move.raw()] << bonus;  // Untuned to prevent duplicate effort
+    // 1. Main quiet history (Untuned to prevent duplicate effort)
+    workerThread.mainHistory[us][move.raw()] << bonus;
 
+    // 2. Low-ply history
     if (ss->ply < LOW_PLY_HISTORY_SIZE)
         workerThread.lowPlyHistory[ss->ply][move.raw()] << bonus * 734 / 1024;
 
+    // 3. Continuation history
     update_continuation_histories(ss, pos.moved_piece(move), move.to_sq(), bonus * 795 / 1024);
 
+    // 4. Pawn-correlated quiet history
     workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
       << bonus * (bonus > -5 ? 1056 : 423) / 1024;
 }
