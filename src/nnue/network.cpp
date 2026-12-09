@@ -209,11 +209,13 @@ void Network::verify(const std::function<void(std::string_view)>& f,
     if (f)
     {
         usize size = sizeof(featureTransformer) + sizeof(NetworkArchitecture) * storedLayerStacks;
+        std::string hiddenDimensions = std::to_string(L2);
+        for (int i = 0; i < NetworkArchitecture::ResidualBlocks; ++i)
+            hiddenDimensions += ", " + std::to_string(L3) + ", " + std::to_string(L2);
         f("NNUE evaluation using " + evalfilePath.string() + " ("
           + std::to_string(size / (1024 * 1024)) + "MiB, ("
           + std::to_string(featureTransformer.InputDimensions) + ", "
-          + std::to_string(network[0].TransformedFeatureDimensions) + ", "
-          + std::to_string(network[0].FC_0_OUTPUTS) + ", " + std::to_string(network[0].FC_1_OUTPUTS)
+          + std::to_string(network[0].TransformedFeatureDimensions) + ", " + hiddenDimensions
           + ", 1))");
     }
 }
