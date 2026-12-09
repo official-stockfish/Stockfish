@@ -54,9 +54,9 @@ struct NetworkArchitecture {
     static constexpr int       ResidualBlocks               = 1;
 
     using First   = Layers::AffineTransformSparseInput<L1, L2>;
-    using Reduce = Layers::AffineTransform<L2, L3, false>;
+    using Reduce  = Layers::AffineTransform<2 * L2, L3, false>;
     using Project = Layers::AffineTransform<L3, L2, false>;
-    using Readout = Layers::AffineTransform<L2, 1, false>;
+    using Readout = Layers::AffineTransform<2 * L2, 1, false>;
 
     struct Block {
         Reduce  reduce;
@@ -75,8 +75,8 @@ struct NetworkArchitecture {
             hash = Reduce::get_hash_value(hash) + activationHash;
             hash = Project::get_hash_value(hash) + activationHash;
         }
-        // Distinguish the alternating activation, averaging, and signed skip layout.
-        return Readout::get_hash_value(hash) ^ 0x1C72B7D6u;
+        // Distinguish the sign-split activation layout.
+        return Readout::get_hash_value(hash) ^ 0x6654121Cu;
     }
 
     bool read_parameters(std::istream& stream) {
@@ -103,15 +103,20 @@ struct NetworkArchitecture {
         alignas(CacheLineSize) Reduce::OutputBuffer  hidden;
         alignas(CacheLineSize) Project::OutputBuffer branch;
         alignas(CacheLineSize) Readout::OutputBuffer score;
-        alignas(CacheLineSize) u8                    clipped[L2];
+        alignas(CacheLineSize) u8                    clipped[2 * L2];
         alignas(CacheLineSize) u8                    squared[Project::PaddedInputDimensions]{};
 
         constexpr int ResidualScaleBits = WeightScaleBits + 1;
         constexpr int HiddenOne          = HiddenOneVal << WeightScaleBits;
         constexpr int SquareShift       = 2 * WeightScaleBits + 7;
+        constexpr i32 ResidualClipBound = (HiddenOneVal - 1) << ResidualScaleBits;
         auto          clip_state        = [&] {
             for (int i = 0; i < L2; ++i)
-                clipped[i] = u8(std::clamp(state[i] >> ResidualScaleBits, 0, HiddenOneVal - 1));
+            {
+                const i32 value = std::clamp(state[i], -ResidualClipBound, ResidualClipBound);
+                clipped[i]      = u8(std::max(value, 0) >> ResidualScaleBits);
+                clipped[i + L2] = u8(std::max(-value, 0) >> ResidualScaleBits);
+            }
         };
 
         first.propagate(transformedFeatures, state, nnzInfo);
