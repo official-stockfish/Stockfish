@@ -137,7 +137,7 @@ struct NetworkArchitecture {
         constexpr i64 denominator =
           static_cast<i64>(HiddenOneVal) * static_cast<i64>(1U << WeightScaleBits) * 2;
 
-        i32 outputValue = static_cast<i32>((static_cast<i64>(fwdOut) * multiplier) / denominator);
+        i32 outputValue = static_cast<i32>(static_cast<i64>(fwdOut) * multiplier / denominator);
         return outputValue;
     }
 

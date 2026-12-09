@@ -542,10 +542,8 @@ class TBTables {
     template<TBType Type>
     TBTable<Type>* get(Key key) {
         for (const Entry* entry = &hashTable[u32(key) & (Size - 1)];; ++entry)
-        {
             if (entry->key == key || !entry->get<Type>())
                 return entry->get<Type>();
-        }
     }
 
     void clear() {
@@ -667,7 +665,7 @@ int decompress_pairs(PairsData* d, u64 idx) {
         offset -= d->blockLength[block++] + 1;
 
     // Finally, we find the start address of our block of canonical Huffman symbols
-    u32* ptr = (u32*) (d->data + (u64(block) * d->sizeofBlock));
+    u32* ptr = (u32*) (d->data + u64(block) * d->sizeofBlock);
 
     // Read the first 64 bits in our block, this is a (truncated) sequence of
     // unknown number of symbols of unknown length but we know the first one
@@ -747,7 +745,7 @@ bool check_dtz_stm(TBTable<WDL>*, int, File) { return true; }
 bool check_dtz_stm(TBTable<DTZ>* entry, int stm, File f) {
 
     auto flags = entry->get(stm, f)->flags;
-    return (flags & TBFlag::STM) == stm || ((entry->key == entry->key2) && !entry->hasPawns);
+    return (flags & TBFlag::STM) == stm || (entry->key == entry->key2 && !entry->hasPawns);
 }
 
 // DTZ scores are sorted by frequency of occurrence and then assigned the
@@ -1848,10 +1846,10 @@ bool Tablebases::root_probe(Position&                    pos,
         // 1 cp to cursed wins and let it grow to 49 cp as the positions gets
         // closer to a real win.
         m.tbScore = r >= bound ? VALUE_MATE - MAX_PLY - 1
-                  : r > 0  ? Value((std::max(3, r - (MAX_DTZ / 2 - 200)) * int(PawnValue)) / 200)
+                  : r > 0  ? Value(std::max(3, r - (MAX_DTZ / 2 - 200)) * int(PawnValue) / 200)
                   : r == 0 ? VALUE_DRAW
                   : r > -bound
-                    ? Value((std::min(-3, r + (MAX_DTZ / 2 - 200)) * int(PawnValue)) / 200)
+                    ? Value(std::min(-3, r + (MAX_DTZ / 2 - 200)) * int(PawnValue) / 200)
                     : -VALUE_MATE + MAX_PLY + 1;
     }
 
@@ -1950,11 +1948,9 @@ Config Tablebases::rank_root_moves(const OptionsMap&            options,
             config.cardinality = 0;
     }
     else
-    {
         // Clean up if root_probe() and root_probe_wdl() have failed
         for (auto& m : rootMoves)
             m.tbRank = 0;
-    }
 
     return config;
 }

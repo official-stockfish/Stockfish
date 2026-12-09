@@ -165,10 +165,8 @@ class ClippedReLU {
     #endif
 
         for (IndexType i = Start; i < InputDimensions; ++i)
-        {
             output[i] =
               static_cast<OutputType>(std::clamp(input[i] >> WeightScaleBitsLocal, 0, 127));
-        }
     }
 #endif
 };
