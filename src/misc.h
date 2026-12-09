@@ -220,7 +220,7 @@ class ValueList {
     void push_back_if_lt(const T& value, const T& max) {
         assert(size_ < MaxSize);
         values_[size_] = value;
-        size_ += (value < max);
+        size_ += value < max;
     }
     const T* begin() const { return values_; }
     const T* end() const { return values_ + size_; }

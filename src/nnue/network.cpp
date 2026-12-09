@@ -387,10 +387,8 @@ bool Network::read_parameters(std::istream& stream, std::string& netDescription)
     if (!Detail::read_parameters(stream, featureTransformer))
         return false;
     for (usize i = 0; i < storedLayerStacks; ++i)
-    {
         if (!Detail::read_parameters(stream, network[i]))
             return false;
-    }
     return stream && stream.peek() == std::ios::traits_type::eof();
 }
 
@@ -406,10 +404,8 @@ bool Network::write_parameters(std::ostream& stream, const std::string& netDescr
     if (!Detail::write_parameters(stream, featureTransformer))
         return false;
     for (usize i = 0; i < storedLayerStacks; ++i)
-    {
         if (!Detail::write_parameters(stream, network[i]))
             return false;
-    }
     return bool(stream);
 }
 
