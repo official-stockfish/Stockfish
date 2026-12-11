@@ -11,6 +11,7 @@ from testing import (
     Stockfish as Engine,
     MiniTestFramework,
     OrderedClassMembers,
+    TimeoutException,
     Valgrind,
     Syzygy,
 )
@@ -330,6 +331,46 @@ class TestInteractive(metaclass=OrderedClassMembers):
             return False
 
         self.stockfish.check_output(callback)
+
+    # Regression test for https://github.com/official-stockfish/Stockfish/pull/7398:
+    # if `stop` arrives before the first iteration starts, every info line is still
+    # required to end with a non-empty pv.
+    def test_nonempty_pv_after_immediate_stop(self):
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go infinite")
+        self.stockfish.send_command("stop")
+
+        def check_pv(output):
+            if output.startswith("info") and re.search(r"\bpv\b", output):
+                # An info line that carries a pv token must end with at least one move.
+                assert re.search(r" pv \S+", output), output
+
+            if output.startswith("bestmove"):
+                return True
+
+            return False
+
+        self.stockfish.check_output(check_pv)
+
+    # Regression test for https://github.com/official-stockfish/Stockfish/pull/7399:
+    # on a position without legal moves (e.g. stalemate), `go infinite` must not send
+    # bestmove right away; it has to wait for stop or ponderhit like any other search.
+    def test_go_infinite_waits_for_stop_when_no_legal_moves(self):
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position fen 7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
+        self.stockfish.send_command("go infinite")
+
+        # The engine reports the result and goes silent while waiting for stop. Any
+        # premature bestmove emitted before we send stop is a regression.
+        try:
+            for line in self.stockfish.readline(timeout=2):
+                assert not line.startswith("bestmove"), line
+        except TimeoutException:
+            pass  # Expected: the engine is waiting for stop.
+
+        self.stockfish.send_command("stop")
+        self.stockfish.starts_with("bestmove")
 
     def test_clear_hash(self):
         self.stockfish.send_command("setoption name Clear Hash")
