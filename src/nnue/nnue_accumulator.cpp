@@ -802,6 +802,19 @@ Bitboard get_changed_pieces(const std::array<Piece, SQUARE_NB>& oldPieces,
     }
 
     return changed;
+#elif defined(USE_NEON) && defined(__AARCH64EL__)
+    static_assert(sizeof(Piece) == 1);
+    // Give each changed square its own bit in its group of eight.
+    // Disjoint bits make all the pairwise sums carry-free, even in u8.
+    const uint8x16_t powers = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+    const auto*      a      = reinterpret_cast<const u8*>(oldPieces.data());
+    const auto*      b      = reinterpret_cast<const u8*>(newPieces.data());
+    auto diff = [&](int i) { return vbicq_u8(powers, vceqq_u8(vld1q_u8(a + i), vld1q_u8(b + i))); };
+
+    const auto xy = vpaddq_u8(diff(0), diff(16));
+    const auto zw = vpaddq_u8(diff(32), diff(48));
+    const auto q  = vpaddq_u8(xy, zw);
+    return vget_lane_u64(vreinterpret_u64_u8(vpadd_u8(vget_low_u8(q), vget_high_u8(q))), 0);
 #elif defined(USE_NEON)
     uint8x16x4_t old_v = vld4q_u8(reinterpret_cast<const u8*>(oldPieces.data()));
     uint8x16x4_t new_v = vld4q_u8(reinterpret_cast<const u8*>(newPieces.data()));
