@@ -1100,6 +1100,9 @@ void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHi
     // Update the key with the final value
     st->key = k;
 
+    // Switch side before prefetching to get correct history entries
+    sideToMove = ~sideToMove;
+
     if (history)
     {
         prefetch(&history->pawn_entry(*this)[pc][to]);
@@ -1133,8 +1136,6 @@ void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHi
 
     // Calculate checkers bitboard (if move gives check)
     st->checkersBB = givesCheck ? attackers_to(square<KING>(them)) & pieces(us) : 0;
-
-    sideToMove = ~sideToMove;
 
     // Update king attacks used for fast check detection
     set_extra_bitboards();
