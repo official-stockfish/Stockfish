@@ -40,10 +40,20 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
 
       - name: Download network
         working-directory: src
         run: make net
+
+      - name: Extract the bench number from the commit history
+        working-directory: src
+        run: |
+          for hash in $(git rev-list -100 HEAD); do
+            benchref=$(git show -s $hash | tac | grep -m 1 -o -x '[[:space:]]*\b[Bb]ench[ :]\+[1-9][0-9]\{5,7\}\b[[:space:]]*' | sed 's/[^0-9]//g') && break || true
+          done
+          [[ -n "$benchref" ]] && echo "benchref=$benchref" >> $GITHUB_ENV && echo "From commit: $hash" && echo "Reference bench: $benchref" || echo "No bench found"
 
       - name: Build avx2 binary
         working-directory: src
@@ -52,6 +62,6 @@ jobs:
           make clean
           make -j build ARCH=x86-64-avx2 COMP=${{ matrix.comp }} COMPCXX=${{ matrix.cxx }}
 
-      - name: Smoke test
+      - name: Check bench signature
         working-directory: src
-        run: ./stockfish bench 16 1 6
+        run: ../tests/signature.sh $benchref
