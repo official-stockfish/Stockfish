@@ -134,31 +134,31 @@ jobs:
     uses: ./.github/workflows/iwyu.yml
   Sanitizers:
     name: Sanitizers
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/sanitizers.yml
   Tests:
     name: Tests
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/tests.yml
   Matetrack:
     name: Matetrack
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/matetrack.yml
   Games:
     name: Games
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/games.yml
   CompilerCheck:
     name: Compiler check
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/avx2_compilers.yml
   MSVC:
     name: MSVC
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/msvc.yml
   WASMCompilation:
     name: WASM compilation
-    if: ${{ always() }}
+    if: ${{ !cancelled() }}
     uses: ./.github/workflows/wasm_compilation.yml
   # Release Jobs
   ARMCompilation:
