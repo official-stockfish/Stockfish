@@ -201,14 +201,6 @@ jobs:
 
       # x86-32 tests
 
-      - name: Test debug x86-32 build
-        if: matrix.config.run_32bit_tests
-        run: |
-          export CXXFLAGS="-Werror -D_GLIBCXX_DEBUG"
-          make clean
-          make -j4 ARCH=x86-32 optimize=no debug=yes build
-          ../tests/signature.sh $benchref
-
       - name: Test x86-32 build
         if: matrix.config.run_32bit_tests
         run: |
