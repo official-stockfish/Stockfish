@@ -27,14 +27,51 @@ jobs:
             make_option: sanitize=undefined
             cxx_extra_flags: ""
             instrumented_option: sanitizer-undefined
-          - name: Run under valgrind
+
+          # The two valgrind suites are sharded over four parallel jobs each,
+          # since running the full test suite under emulation is slow. The
+          # sharding is shared between both valgrind tools.
+
+          - name: Run under valgrind (1/4)
             make_option: ""
             cxx_extra_flags: ""
             instrumented_option: valgrind
-          - name: Run under valgrind-thread
+            suites: TestCLI,TestInvalidOptions
+          - name: Run under valgrind (2/4)
+            make_option: ""
+            cxx_extra_flags: ""
+            instrumented_option: valgrind
+            suites: TestGo,TestInteractive
+          - name: Run under valgrind (3/4)
+            make_option: ""
+            cxx_extra_flags: ""
+            instrumented_option: valgrind
+            suites: TestInvalidFEN,TestBenchFile,TestCastlingRightsSanitization
+          - name: Run under valgrind (4/4)
+            make_option: ""
+            cxx_extra_flags: ""
+            instrumented_option: valgrind
+            suites: TestSyzygy,TestEnPassantSanitization
+          - name: Run under valgrind-thread (1/4)
             make_option: ""
             cxx_extra_flags: ""
             instrumented_option: valgrind-thread
+            suites: TestCLI,TestInvalidOptions
+          - name: Run under valgrind-thread (2/4)
+            make_option: ""
+            cxx_extra_flags: ""
+            instrumented_option: valgrind-thread
+            suites: TestGo,TestInteractive
+          - name: Run under valgrind-thread (3/4)
+            make_option: ""
+            cxx_extra_flags: ""
+            instrumented_option: valgrind-thread
+            suites: TestInvalidFEN,TestBenchFile,TestCastlingRightsSanitization
+          - name: Run under valgrind-thread (4/4)
+            make_option: ""
+            cxx_extra_flags: ""
+            instrumented_option: valgrind-thread
+            suites: TestSyzygy,TestEnPassantSanitization
           - name: Run non-instrumented
             make_option: ""
             cxx_extra_flags: ""
@@ -88,7 +125,7 @@ jobs:
 
       - name: ${{ matrix.sanitizers.name }}
         run: |
-          export CXXFLAGS="-O1 -fno-inline ${{ matrix.sanitizers.cxx_extra_flags }}"
+          export CXXFLAGS="-O2 -fno-inline ${{ matrix.sanitizers.cxx_extra_flags }}"
           make clean
-          make -j4 ARCH=x86-64-sse41-popcnt ${{ matrix.sanitizers.make_option }} debug=yes optimize=no build > /dev/null
-          python3 ../tests/instrumented.py --${{ matrix.sanitizers.instrumented_option }} ./stockfish
+          make -j4 ARCH=x86-64-avx2 ${{ matrix.sanitizers.make_option }} debug=yes optimize=no build > /dev/null
+          python3 ../tests/instrumented.py --${{ matrix.sanitizers.instrumented_option }} ${{ matrix.sanitizers.suites && format('--suites {0}', matrix.sanitizers.suites) || '' }} ./stockfish
