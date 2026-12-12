@@ -584,7 +584,7 @@ std::optional<usize> str_to_size_t(const std::string& s) {
 
 // Read the given file as bytes (returns std::nullopt if the file does not exist)
 std::optional<std::string> read_file_to_string(const std::string& path) {
-    std::ifstream f(path, std::ios_base::binary);
+    std::ifstream f(path_from_utf8(path), std::ios_base::binary);
     if (!f)
         return std::nullopt;
     return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
