@@ -65,7 +65,8 @@ static const unsigned char* map_embedded_nnue() {
 }
 
 extern const unsigned char* const gEmbeddedNNUEData = map_embedded_nnue();
-extern const unsigned int         gEmbeddedNNUESize = static_cast<unsigned int>(gUniversalNNUESize);
+extern const unsigned int         gEmbeddedNNUESize =
+  gEmbeddedNNUEData ? static_cast<unsigned int>(gUniversalNNUESize) : 0;
 
 #else
 

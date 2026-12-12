@@ -36,15 +36,6 @@
 
 namespace Stockfish::Eval::NNUE {
 
-// Returns the inverse of a permutation
-template<usize Len>
-constexpr std::array<usize, Len> invert_permutation(const std::array<usize, Len>& order) {
-    std::array<usize, Len> inverse{};
-    for (usize i = 0; i < order.size(); i++)
-        inverse[order[i]] = i;
-    return inverse;
-}
-
 // Divide a byte region of size TotalSize to chunks of size
 // BlockSize, and permute the blocks by a given order
 template<usize BlockSize, typename T, usize N, usize OrderSize>
@@ -124,8 +115,6 @@ class FeatureTransformer {
 #endif
     }();
 
-    static constexpr auto InversePackusEpi16Order = invert_permutation(PackusEpi16Order);
-
 #if defined(USE_PAIRED_WIDENING_ADD)
     // The int8 weight rows are consumed one full vector register (sizeof(vec_t)
     // bytes) at a time: unpack{lo,hi}_epi8 interleave the bytes of two rows and
@@ -142,8 +131,6 @@ class FeatureTransformer {
             order[i] = i % 2 == 0 ? i / 2 : NumBlocks / 2 + i / 2;
         return order;
     }();
-
-    static constexpr auto InverseWideningPairOrder = invert_permutation(WideningPairOrder);
 #endif
 
     static constexpr u32 combine_hash(std::initializer_list<u32> hashes) {
@@ -179,20 +166,6 @@ class FeatureTransformer {
 #endif
     }
 
-    void unpermute_weights() {
-#if defined(USE_PAIRED_WIDENING_ADD)
-        if constexpr (sizeof(SIMD::vec_t) > 16)
-        {
-            permute<8>(weights, InverseWideningPairOrder);
-            permute<8>(threatAndPpWeights, InverseWideningPairOrder);
-        }
-#endif
-
-        permute<16>(biases, InversePackusEpi16Order);
-        permute<8>(weights, InversePackusEpi16Order);
-        permute<8>(threatAndPpWeights, InversePackusEpi16Order);
-    }
-
     ThreatWeightType* threatWeightData() { return threatAndPpWeights.data(); }
     ThreatWeightType* pawnPairWeightData() { return threatWeightData() + ThreatWeightSize; }
 
@@ -206,22 +179,6 @@ class FeatureTransformer {
         read_little_endian(stream, weights.data(), weights.size());
 
         permute_weights();
-
-        return !stream.fail();
-    }
-
-    // Write network parameters
-    bool write_parameters(std::ostream& stream) const {
-        std::unique_ptr<FeatureTransformer> copy = std::make_unique<FeatureTransformer>(*this);
-
-        copy->unpermute_weights();
-
-        write_little_endian(stream, copy->biases.data(), HalfDimensions);
-
-        write_little_endian(stream, copy->threatWeightData(), ThreatWeightSize);
-        write_little_endian(stream, copy->pawnPairWeightData(), PairWeightSize);
-
-        write_little_endian(stream, copy->weights.data(), copy->weights.size());
 
         return !stream.fail();
     }
