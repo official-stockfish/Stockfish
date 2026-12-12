@@ -185,16 +185,6 @@ class AffineTransform {
         return !stream.fail();
     }
 
-    // Write network parameters
-    bool write_parameters(std::ostream& stream) const {
-        write_little_endian<BiasType>(stream, biases, OutputDimensions);
-
-        for (IndexType i = 0; i < OutputDimensions * PaddedInputDimensions; ++i)
-            write_little_endian<WeightType>(stream, weights[get_weight_index(i)]);
-
-        return !stream.fail();
-    }
-
     usize get_content_hash() const {
         usize h = 0;
         hash_combine(h, get_raw_data_hash(biases));

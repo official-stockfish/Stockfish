@@ -58,9 +58,6 @@ class SqrClippedReLU {
     // Read network parameters
     bool read_parameters(std::istream&) { return true; }
 
-    // Write network parameters
-    bool write_parameters(std::ostream&) const { return true; }
-
     usize get_content_hash() const {
         usize h = 0;
         hash_combine(h, get_hash_value(0));

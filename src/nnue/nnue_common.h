@@ -125,37 +125,6 @@ inline IntType read_little_endian(std::istream& stream) {
 }
 
 
-// Utility to write an integer (signed or unsigned, any size)
-// to a stream in little-endian order. We swap the byte order before the write if
-// necessary to always write in little-endian order, independently of the byte
-// ordering of the compiling machine.
-template<typename IntType>
-inline void write_little_endian(std::ostream& stream, IntType value) {
-
-    if (IsLittleEndian)
-        stream.write(reinterpret_cast<const char*>(&value), sizeof(IntType));
-    else
-    {
-        u8                            u[sizeof(IntType)];
-        std::make_unsigned_t<IntType> v = value;
-
-        usize i = 0;
-        // if constexpr to silence the warning about shift by 8
-        if constexpr (sizeof(IntType) > 1)
-        {
-            for (; i + 1 < sizeof(IntType); ++i)
-            {
-                u[i] = u8(v);
-                v >>= 8;
-            }
-        }
-        u[i] = u8(v);
-
-        stream.write(reinterpret_cast<char*>(u), sizeof(IntType));
-    }
-}
-
-
 // Read integers in bulk from a little-endian stream.
 // This reads N integers from stream s and puts them in array out.
 template<typename IntType>
@@ -165,18 +134,6 @@ inline void read_little_endian(std::istream& stream, IntType* out, usize count) 
     else
         for (usize i = 0; i < count; ++i)
             out[i] = read_little_endian<IntType>(stream);
-}
-
-
-// Write integers in bulk to a little-endian stream.
-// This takes N integers from array values and writes them on stream s.
-template<typename IntType>
-inline void write_little_endian(std::ostream& stream, const IntType* values, usize count) {
-    if (IsLittleEndian)
-        stream.write(reinterpret_cast<const char*>(values), sizeof(IntType) * count);
-    else
-        for (usize i = 0; i < count; ++i)
-            write_little_endian<IntType>(stream, values[i]);
 }
 
 
