@@ -33,26 +33,23 @@
 
 namespace Stockfish::Eval::NNUE {
 
-// A compressed array is stored as:
+// Each compressed block is stored as:
 //   magic string, i32 min, i32 max, u32 byteCount,
 //   (max - min + 1) code lengths (one byte each, 0 marks an unused symbol),
-//   byteCount bytes of MSB-first bitstream.
-// Only the code lengths are stored: the canonical code is rebuilt from them.
+//   three u32 byte lengths for the first three streams,
+//   byteCount bytes of four byte-aligned MSB-first streams sharing one codebook.
 constexpr const char  HuffmanMagicString[]   = "COMPRESSED_HUFFMAN";
 constexpr const usize HuffmanMagicStringSize = sizeof(HuffmanMagicString) - 1;
+constexpr usize       HuffmanStreams         = 4;
 
 // A decode table entry packs the code length above the symbol, so this bounds
 // the value range an array may span
 constexpr u32 HuffmanSymbolBits  = 24;
 constexpr u32 HuffmanMaxAlphabet = 1u << HuffmanSymbolBits;
 
-// Largest the decoder can use: a refill leaves at least 48 bits buffered,
-// exactly three codes long. Also caps an array at 2^16 distinct values, which
-// is what the Kraft inequality allows at this code length.
+// Three maximum-length codes fit in a 64-bit window at any bit offset.
 constexpr u32 HuffmanMaxLength = 16;
 constexpr u32 HuffmanTableSize = 1u << HuffmanMaxLength;
-
-constexpr usize HuffmanBufferSize = 8192;
 
 // Long arrays are coded as independent blocks of about this many symbols, each
 // with its own table, since the statistics drift along the larger ones. Both
@@ -65,6 +62,14 @@ inline usize huffman_block_size(usize count, usize done) {
     return count - done < 2 * base ? count - done : base;
 }
 
+// Split at symbol boundaries so the decoder knows each stream's output range.
+inline std::array<usize, HuffmanStreams + 1> huffman_stream_offsets(usize count) {
+    std::array<usize, HuffmanStreams + 1> offsets{};
+    for (usize i = 1; i <= HuffmanStreams; ++i)
+        offsets[i] = i * count / HuffmanStreams;
+    return offsets;
+}
+
 // Reverses the byte order of a 64 bit value, compiled to a single bswap
 inline u64 huffman_byte_swap(u64 v) {
     v = ((v & 0x00ff00ff00ff00ffull) << 8) | ((v >> 8) & 0x00ff00ff00ff00ffull);
@@ -72,76 +77,34 @@ inline u64 huffman_byte_swap(u64 v) {
     return (v << 32) | (v >> 32);
 }
 
-// Reads a MSB-first bitstream from a byte-limited region of a stream
-class HuffmanBitReader {
-   public:
-    HuffmanBitReader(std::istream& is, u32 byteCount) :
-        stream(is),
-        bytesLeft(byteCount) {}
+struct HuffmanBitReader {
+    const u8* data;
+    u32       byteCount;
+    u32       bitPos = 0;
+    u64       acc    = 0;
 
-    // Enough for three codes of the maximum length
+    // Align the next bit to the MSB. Zero-extend lookahead at the stream boundary.
     void refill() {
-        if (accBits >= 48)
-            return;
+        const u32 pos   = bitPos / 8;
+        u64       chunk = 0;
+        if (pos + sizeof(chunk) <= byteCount)
+            std::memcpy(&chunk, data + pos, sizeof(chunk));
+        else if (pos < byteCount)
+            std::memcpy(&chunk, data + pos, byteCount - pos);
 
-        // Append as many whole bytes as fit, with a single unaligned load
-        if (end - pos >= 8)
-        {
-            u64 chunk;
-            std::memcpy(&chunk, buf.data() + pos, 8);
-            if (IsLittleEndian)
-                chunk = huffman_byte_swap(chunk);
-
-            // Keeps the accumulator below 64 bits, so neither shift reaches 64
-            const u32 bits = (63 - accBits) & ~7u;
-
-            acc = (acc << bits) | (chunk >> (64 - bits));
-            accBits += bits;
-            pos += bits >> 3;
-            return;
-        }
-
-        while (accBits <= 56)
-        {
-            acc = (acc << 8) | u64(next_byte());
-            accBits += 8;
-        }
+        if (IsLittleEndian)
+            chunk = huffman_byte_swap(chunk);
+        acc = chunk << (bitPos % 8);
     }
 
-    u32 peek(u32 bits) const { return u32((acc >> (accBits - bits)) & ((u32(1) << bits) - 1)); }
+    u32 peek(u32 bits) const { return u32(acc >> (64 - bits)); }
 
-    void consume(u32 length) { accBits -= length; }
-
-    bool at_end() const {
-        return bytesLeft == 0 && pos == end && accBits >= paddingBits && accBits - paddingBits < 8;
+    void consume(u32 length) {
+        acc <<= length;
+        bitPos += length;
     }
 
-   private:
-    u8 next_byte() {
-        if (pos == end)
-        {
-            stream.read(reinterpret_cast<char*>(buf.data()),
-                        std::min(usize(bytesLeft), HuffmanBufferSize));
-            end = u32(stream.gcount());
-            pos = 0;
-            bytesLeft -= end;
-
-            if (end == 0)
-            {
-                paddingBits += 8;
-                return 0;
-            }
-        }
-        return buf[pos++];
-    }
-
-    std::istream&                     stream;
-    u32                               bytesLeft;
-    std::array<u8, HuffmanBufferSize> buf;
-    u32                               pos = 0, end = 0;
-    u64                               acc         = 0;
-    u32                               accBits     = 0;
-    u32                               paddingBits = 0;
+    bool at_end() const { return (bitPos + 7) / 8 == byteCount; }
 };
 
 // Visits symbols in canonical-code order
@@ -169,10 +132,12 @@ inline void huffman_for_each_code(const std::vector<u8>& lengths, Func&& func) {
         }
 }
 
-// The table is the one buffer worth reusing across the blocks of an array
 template<typename IntType>
-inline void
-read_huffman_block(std::istream& stream, IntType* out, usize count, std::vector<u32>& table) {
+inline void read_huffman_block(std::istream&     stream,
+                               IntType*          out,
+                               usize             count,
+                               std::vector<u32>& table,
+                               std::vector<u8>&  payload) {
 
     static_assert(std::is_signed_v<IntType>, "Not implemented for unsigned types");
     static_assert(sizeof(IntType) <= 4, "Not implemented for types larger than 32 bit");
@@ -231,41 +196,64 @@ read_huffman_block(std::istream& stream, IntType* out, usize count, std::vector<
                     (length << HuffmanSymbolBits) | u32(s));
     });
 
-    HuffmanBitReader reader(stream, byteCount);
+    std::array<u32, HuffmanStreams - 1> sizes{};
+    read_little_endian(stream, sizes.data(), sizes.size());
+    if (!stream)
+        return;
 
-    const auto decode = [&](usize at) {
-        const u32 entry = table[reader.peek(tableBits)];
-        if (entry == 0)
-            return false;
+    const auto                                  offsets = huffman_stream_offsets(count);
+    std::array<HuffmanBitReader, HuffmanStreams> readers;
+    payload.resize(byteCount);
+    u32 pos = 0;
+    for (usize lane = 0; lane < HuffmanStreams; ++lane)
+    {
+        const usize n    = offsets[lane + 1] - offsets[lane];
+        const u32   size = lane < sizes.size() ? sizes[lane] : byteCount - pos;
+        if (size > byteCount - pos || size < (n + 7) / 8 || size > (n * tableBits + 7) / 8)
+        {
+            stream.setstate(std::ios::failbit);
+            return;
+        }
+        readers[lane] = {payload.data() + pos, size};
+        pos += size;
+    }
 
-        out[at] = IntType(i64(entry & (HuffmanMaxAlphabet - 1)) + lo);
+    stream.read(reinterpret_cast<char*>(payload.data()), byteCount);
+    if (!stream)
+        return;
+
+    bool       valid  = true;
+    const auto decode = [&](usize lane, usize i) {
+        auto&     reader = readers[lane];
+        const u32 entry  = table[reader.peek(tableBits)];
+        valid &= entry != 0;
+        out[offsets[lane] + i] = IntType(i64(entry & (HuffmanMaxAlphabet - 1)) + lo);
         reader.consume(entry >> HuffmanSymbolBits);
-        return true;
     };
 
-    // One refill covers three codes
+    // Interleave four independent lookup chains, three symbols per refill.
     usize i = 0;
-    for (; i + 3 <= count; i += 3)
+    for (; i + 3 <= count / HuffmanStreams; i += 3)
     {
-        reader.refill();
-        if (!decode(i) || !decode(i + 1) || !decode(i + 2))
+        UNROLLED_FOR (usize lane = 0; lane < HuffmanStreams; ++lane)
+            readers[lane].refill();
+        UNROLLED_FOR (usize j = 0; j < 3; ++j)
         {
-            stream.setstate(std::ios::failbit);
-            return;
+            UNROLLED_FOR (usize lane = 0; lane < HuffmanStreams; ++lane)
+                decode(lane, i + j);
         }
     }
 
-    for (; i < count; ++i)
+    for (usize lane = 0; lane < HuffmanStreams; ++lane)
     {
-        reader.refill();
-        if (!decode(i))
+        for (usize j = i; j < offsets[lane + 1] - offsets[lane]; ++j)
         {
-            stream.setstate(std::ios::failbit);
-            return;
+            readers[lane].refill();
+            decode(lane, j);
         }
+        valid &= readers[lane].at_end();
     }
-
-    if (!reader.at_end())
+    if (!valid)
         stream.setstate(std::ios::failbit);
 }
 
@@ -273,11 +261,12 @@ read_huffman_block(std::istream& stream, IntType* out, usize count, std::vector<
 template<typename IntType>
 inline void read_huffman(std::istream& stream, IntType* out, usize count) {
     std::vector<u32> table(HuffmanTableSize);
+    std::vector<u8>  payload;
 
     for (usize done = 0; stream && done < count;)
     {
         const usize n = huffman_block_size(count, done);
-        read_huffman_block(stream, out + done, n, table);
+        read_huffman_block(stream, out + done, n, table, payload);
         done += n;
     }
 }
