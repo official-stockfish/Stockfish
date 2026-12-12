@@ -18,7 +18,7 @@ jobs:
   Prerelease:
     if: github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-slim
-    needs: [Matrix, ARMCompilation, UniversalCompilation]
+    needs: [Matrix, ARMCompilation, UniversalCompilation, Sanitizers, Tests, Matetrack, Games, CompilerCheck, MSVC, WASMCompilation, IWYU]
     outputs:
       release_tag: ${{ steps.prerelease_metadata.outputs.release_tag }}
     permissions:
@@ -131,45 +131,46 @@ jobs:
   # Testing Jobs
   IWYU:
     name: IWYU
+    needs: [Matrix]
     uses: ./.github/workflows/iwyu.yml
   Sanitizers:
     name: Sanitizers
-    if: ${{ !cancelled() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/sanitizers.yml
   Tests:
     name: Tests
-    if: ${{ !cancelled() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/tests.yml
   Matetrack:
     name: Matetrack
-    if: ${{ !cancelled() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/matetrack.yml
   Games:
     name: Games
-    if: ${{ !cancelled() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/games.yml
   CompilerCheck:
     name: Compiler check
-    if: ${{ !cancelled() }}
+    needs: [Matrix]
     uses: ./.github/workflows/avx2_compilers.yml
   MSVC:
     name: MSVC
-    if: ${{ !cancelled() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/msvc.yml
   WASMCompilation:
     name: WASM compilation
-    if: ${{ !cancelled() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/wasm_compilation.yml
   # Release Jobs
   ARMCompilation:
     name: Android builds
-    needs: [Matrix, Sanitizers, Tests, Matetrack, Games, CompilerCheck]
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/arm_compilation.yml
     with:
       matrix: ${{ needs.Matrix.outputs.arm_matrix }}
   UniversalCompilation:
     name: "Universal builds"
-    needs: [Matrix, Sanitizers, Tests, Matetrack, Games, CompilerCheck]
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/universal_compilation.yml
   DevBinaries:
     if: github.repository == 'official-stockfish/Stockfish'
