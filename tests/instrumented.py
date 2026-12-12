@@ -91,53 +91,6 @@ class TestCLI(metaclass=OrderedClassMembers):
         self.stockfish = Stockfish("eval".split(" "), True)
         assert self.stockfish.process.returncode == 0
 
-    def test_go_nodes_1000(self):
-        self.stockfish = Stockfish("go nodes 1000".split(" "), True)
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_depth_10(self):
-        self.stockfish = Stockfish("go depth 10".split(" "), True)
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_perft_4(self):
-        self.stockfish = Stockfish("go perft 4".split(" "), True)
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_movetime_1000(self):
-        self.stockfish = Stockfish("go movetime 1000".split(" "), True)
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_wtime_8000_btime_8000_winc_500_binc_500(self):
-        self.stockfish = Stockfish(
-            "go wtime 8000 btime 8000 winc 500 binc 500".split(" "),
-            True,
-        )
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_wtime_1000_btime_1000_winc_0_binc_0(self):
-        self.stockfish = Stockfish(
-            "go wtime 1000 btime 1000 winc 0 binc 0".split(" "),
-            True,
-        )
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_wtime_1000_btime_1000_winc_0_binc_0_movestogo_5(self):
-        self.stockfish = Stockfish(
-            "go wtime 1000 btime 1000 winc 0 binc 0 movestogo 5".split(" "),
-            True,
-        )
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_movetime_200(self):
-        self.stockfish = Stockfish("go movetime 200".split(" "), True)
-        assert self.stockfish.process.returncode == 0
-
-    def test_go_nodes_20000_searchmoves_e2e4_d2d4(self):
-        self.stockfish = Stockfish(
-            "go nodes 20000 searchmoves e2e4 d2d4".split(" "), True
-        )
-        assert self.stockfish.process.returncode == 0
-
     def test_bench_128_threads_8_default_depth(self):
         self.stockfish = Stockfish(
             f"bench 128 {get_threads()} 8 default depth".split(" "),
@@ -206,6 +159,67 @@ class TestCLI(metaclass=OrderedClassMembers):
 
         assert diff.returncode == 0
 
+
+class TestGo(metaclass=OrderedClassMembers):
+    def beforeAll(self):
+        pass
+
+    def afterAll(self):
+        pass
+
+    def beforeEach(self):
+        self.stockfish = None
+
+    def afterEach(self):
+        assert postfix_check(self.stockfish.get_output()) == True
+        self.stockfish.clear_output()
+
+    def test_go_nodes_1000(self):
+        self.stockfish = Stockfish("go nodes 1000".split(" "), True)
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_depth_10(self):
+        self.stockfish = Stockfish("go depth 10".split(" "), True)
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_perft_4(self):
+        self.stockfish = Stockfish("go perft 4".split(" "), True)
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_movetime_1000(self):
+        self.stockfish = Stockfish("go movetime 1000".split(" "), True)
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_wtime_8000_btime_8000_winc_500_binc_500(self):
+        self.stockfish = Stockfish(
+            "go wtime 8000 btime 8000 winc 500 binc 500".split(" "),
+            True,
+        )
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_wtime_1000_btime_1000_winc_0_binc_0(self):
+        self.stockfish = Stockfish(
+            "go wtime 1000 btime 1000 winc 0 binc 0".split(" "),
+            True,
+        )
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_wtime_1000_btime_1000_winc_0_binc_0_movestogo_5(self):
+        self.stockfish = Stockfish(
+            "go wtime 1000 btime 1000 winc 0 binc 0 movestogo 5".split(" "),
+            True,
+        )
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_movetime_200(self):
+        self.stockfish = Stockfish("go movetime 200".split(" "), True)
+        assert self.stockfish.process.returncode == 0
+
+    def test_go_nodes_20000_searchmoves_e2e4_d2d4(self):
+        self.stockfish = Stockfish(
+            "go nodes 20000 searchmoves e2e4 d2d4".split(" "), True
+        )
+        assert self.stockfish.process.returncode == 0
 
 class TestInteractive(metaclass=OrderedClassMembers):
     def beforeAll(self):
@@ -966,6 +980,12 @@ def parse_args():
     parser.add_argument(
         "--none", action="store_true", help="Run without any testing options"
     )
+    parser.add_argument(
+        "--suites",
+        type=str,
+        default="",
+        help="Run only the given test suites, e.g. --suites TestCLI,TestSyzygy (default: all)",
+    )
     parser.add_argument("stockfish_path", type=str, help="Path to Stockfish binary")
 
     return parser.parse_args()
@@ -979,19 +999,24 @@ if __name__ == "__main__":
 
     framework = MiniTestFramework()
 
+    suites = [
+        TestCLI,
+        TestGo,
+        TestInteractive,
+        TestSyzygy,
+        TestCastlingRightsSanitization,
+        TestEnPassantSanitization,
+        TestInvalidFEN,
+        TestInvalidOptions,
+        TestBenchFile,
+    ]
+
+    if args.suites:
+        wanted = {s.strip() for s in args.suites.split(",")}
+        suites = [suite for suite in suites if suite.__name__ in wanted]
+
     # Each test suite will be run inside a temporary directory
-    framework.run(
-        [
-            TestCLI,
-            TestInteractive,
-            TestSyzygy,
-            TestCastlingRightsSanitization,
-            TestEnPassantSanitization,
-            TestInvalidFEN,
-            TestInvalidOptions,
-            TestBenchFile,
-        ]
-    )
+    framework.run(suites)
 
     EPD.delete_bench_epd()
 
