@@ -127,5 +127,5 @@ jobs:
         run: |
           export CXXFLAGS="-O2 -fno-inline ${{ matrix.sanitizers.cxx_extra_flags }}"
           make clean
-          make -j4 ARCH=x86-64-avx2 ${{ matrix.sanitizers.make_option }} debug=yes optimize=no build > /dev/null
+          make -j$(nproc) ARCH=x86-64-avx2 ${{ matrix.sanitizers.make_option }} debug=yes optimize=no build > /dev/null
           python3 ../tests/instrumented.py --${{ matrix.sanitizers.instrumented_option }} ${{ matrix.sanitizers.suites && format('--suites {0}', matrix.sanitizers.suites) || '' }} ./stockfish
