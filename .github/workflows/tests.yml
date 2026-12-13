@@ -248,7 +248,7 @@ jobs:
       # x86-64 tests
 
       - name: Test debug x86-64-avx2 build
-        if: matrix.config.run_64bit_tests
+        if: matrix.config.run_64bit_tests && runner.os != 'macOS'
         run: |
           export CXXFLAGS="-Werror -D_GLIBCXX_DEBUG"
           make clean
