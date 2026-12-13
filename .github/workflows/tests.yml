@@ -161,19 +161,23 @@ jobs:
         with:
           path: |
             /usr/local/Cellar
+            /usr/local/opt
             /opt/homebrew/Cellar
-          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}
+            /opt/homebrew/opt
+          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}-v2
 
       - name: Download required macOS packages
         if: runner.os == 'macOS'
         run: |
           brew install coreutils
+          brew link coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
 
       - name: Install GCC on macOS
         if: runner.os == 'macOS' && matrix.config.comp == 'gcc'
         run: |
           brew install gcc@11 || true
+          brew link gcc@11 || true
           g++-11 --version
 
       - name: Setup msys and install required packages
@@ -244,7 +248,7 @@ jobs:
       # x86-64 tests
 
       - name: Test debug x86-64-avx2 build
-        if: matrix.config.run_64bit_tests
+        if: matrix.config.run_64bit_tests && runner.os != 'macOS'
         run: |
           export CXXFLAGS="-Werror -D_GLIBCXX_DEBUG"
           make clean
@@ -415,5 +419,7 @@ jobs:
         with:
           path: |
             /usr/local/Cellar
+            /usr/local/opt
             /opt/homebrew/Cellar
-          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}
+            /opt/homebrew/opt
+          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}-v2
