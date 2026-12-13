@@ -240,12 +240,15 @@ jobs:
         with:
           path: |
             /usr/local/Cellar
+            /usr/local/opt
             /opt/homebrew/Cellar
-          key: homebrew-${{ runner.arch }}-coreutils
+            /opt/homebrew/opt
+          key: homebrew-${{ runner.arch }}-coreutils-v2
 
       - name: Install coreutils
         run: |
           brew install coreutils
+          brew link coreutils
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
 
       - name: Build universal binary
@@ -276,8 +279,10 @@ jobs:
         with:
           path: |
             /usr/local/Cellar
+            /usr/local/opt
             /opt/homebrew/Cellar
-          key: homebrew-${{ runner.arch }}-coreutils
+            /opt/homebrew/opt
+          key: homebrew-${{ runner.arch }}-coreutils-v2
 
   UniversalLinuxRISCV64:
     name: Linux riscv64
