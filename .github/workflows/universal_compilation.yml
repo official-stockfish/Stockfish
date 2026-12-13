@@ -26,7 +26,7 @@ jobs:
           sdeVersion: 9.58.0
 
       - name: Build universal binary
-        run: make -j4 -C src ARCH=x86-64-universal profile-build RUN_PREFIX="$SDE_DIR/sde -future --"
+        run: make -j$(nproc) -C src ARCH=x86-64-universal profile-build RUN_PREFIX="$SDE_DIR/sde -future --"
 
       - name: Strip binary
         run: strip src/stockfish
@@ -83,7 +83,7 @@ jobs:
       - name: Build universal binary
         run: |
           SDE_PATH=$(cygpath "$SDE_DIR")
-          make -j4 -C src ARCH=x86-64-universal profile-build RUN_PREFIX="$SDE_PATH/sde.exe -future --"
+          make -j$(nproc) -C src ARCH=x86-64-universal profile-build RUN_PREFIX="$SDE_PATH/sde.exe -future --"
 
       - name: Strip binary
         run: strip src/stockfish.exe
@@ -136,7 +136,7 @@ jobs:
           sudo apt-get install -y qemu-user
 
       - name: Build universal binary
-        run: make -j4 -C src ARCH=arm64-universal profile-build
+        run: make -j$(nproc) -C src ARCH=arm64-universal profile-build
 
       - name: Strip binary
         run: strip src/stockfish
@@ -185,7 +185,7 @@ jobs:
           install: mingw-w64-clang-aarch64-clang make git zip
 
       - name: Build universal binary
-        run: make -j4 -C src ARCH=arm64-universal profile-build COMP=clang COMPCXX=clang++
+        run: make -j$(nproc) -C src ARCH=arm64-universal profile-build COMP=clang COMPCXX=clang++
 
       - name: Strip binary
         run: strip src/stockfish.exe
@@ -235,7 +235,7 @@ jobs:
         run: softwareupdate --install-rosetta --agree-to-license
 
       - name: Build universal binary
-        run: make -j4 -C src macos-lipo COMP=clang
+        run: make -j$(nproc) -C src macos-lipo COMP=clang
 
       - name: Rename binary
         run: mv src/stockfish stockfish-macos-universal
@@ -293,7 +293,7 @@ jobs:
           echo "/tmp/qemu/usr/bin" >> "$GITHUB_PATH"
       - name: Build universal binary
         run: |
-          make -j4 -C src ARCH=riscv64-universal build \
+          make -j$(nproc) -C src ARCH=riscv64-universal build \
             COMP=clang COMPCXX=clang++ \
             EXTRACXXFLAGS="--target=riscv64-linux-gnu" \
             EXTRALDFLAGS="--target=riscv64-linux-gnu -fuse-ld=lld" \
