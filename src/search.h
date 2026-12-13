@@ -347,6 +347,7 @@ class Worker {
 
    private:
     bool iterative_deepening();
+    void search_aspiration_window(Stack* ss, usize multiPV, int searchAgainCounter);
 
     void
     do_move(Position& pos, const Move move, const bool givesCheck, const bool capture, Stack& ss);

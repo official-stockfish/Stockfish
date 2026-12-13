@@ -360,9 +360,8 @@ bool Search::Worker::iterative_deepening() {
     Depth       lastBestMoveDepth = 0;
     Value       lastBestMoveScore = -VALUE_INFINITE;
 
-    Value  alpha, beta, bestValue;
     double timeReduction = 1, totBestMoveChanges = 0;
-    int    delta, iterIdx                        = 0;
+    int    iterIdx = 0;
 
     // Allocate stack with extra size to allow access from (ss - 7) to (ss + 2):
     // (ss - 7) is needed for update_continuation_histories(ss - 1) which accesses (ss - 6),
@@ -454,73 +453,12 @@ bool Search::Worker::iterative_deepening() {
             // Reset UCI info selDepth for each depth and each PV line
             selDepth = 0;
 
-            // Reset aspiration window starting size
-            delta     = 5 + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / 11172;
-            Value avg = rootMoves[pvIdx].averageScore;
-            alpha     = std::max(avg - delta, -VALUE_INFINITE);
-            beta      = std::min(avg + delta, VALUE_INFINITE);
-
             seekMate = tbConfig.rootInTB
                        ? is_decisive(rootMoves[pvIdx].tbScore)
                        : rootMoves[pvIdx].previousScore != -VALUE_INFINITE
                            && std::abs(rootMoves[pvIdx].previousScore) >= seekMateThreshold;
 
-            // Start with a small aspiration window and, in the case of a fail
-            // high/low, enlarge the window progressively.
-            int failedHighCnt = 0;
-            while (true)
-            {
-                // Adjust the effective depth searched, but ensure at least one
-                // effective increment for every four searchAgain steps (see issue #2717).
-                Depth adjustedDepth =
-                  std::max(1, rootDepth - failedHighCnt - 3 * (searchAgainCounter + 1) / 4);
-                bestValue = search<Root>(rootPos, ss, alpha, beta, adjustedDepth, false);
-
-                // Bring the best move to the front. It is critical that sorting
-                // is done with a stable algorithm because all the values but the
-                // first and eventually the new best one is set to -VALUE_INFINITE
-                // and we want to keep the same order for all the moves except the
-                // new PV that goes to the front. Note that in the case of MultiPV
-                // search the already searched PV lines are preserved.
-                std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + pvLast);
-
-                // If search has been stopped, we break immediately. Sorting is
-                // safe because RootMoves is still valid, although it refers to
-                // the previous iteration.
-                if (threads.stop)
-                    break;
-
-                // When failing high/low give some update before a re-search. To avoid
-                // excessive output that could hang GUIs like Fritz 19, only start
-                // at nodes > 10M (rather than depth N, which can be reached quickly).
-                if (mainThread && multiPV == 1 && (bestValue <= alpha || bestValue >= beta)
-                    && nodes > NODES_LIMIT_OUTPUT)
-                    main_manager()->output_pv(*this, threads, tt, rootDepth);
-
-                // In case of failing low/high increase aspiration window and re-search,
-                // otherwise exit the loop.
-                if (bestValue <= alpha)
-                {
-                    beta  = alpha;
-                    alpha = std::max(bestValue - delta, -VALUE_INFINITE);
-
-                    failedHighCnt = 0;
-                    if (mainThread)
-                        mainThread->stopOnPonderhit = false;
-                }
-                else if (bestValue >= beta)
-                {
-                    alpha = std::max(beta - delta, alpha);
-                    beta  = std::min(bestValue + delta, VALUE_INFINITE);
-                    ++failedHighCnt;
-                }
-                else
-                    break;
-
-                delta += 49 * delta / 128;
-
-                assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
-            }
+            search_aspiration_window(ss, multiPV, searchAgainCounter);
 
             if (threads.stop && pvIdx)
                 recover_aborted_multipv(rootMoves, pvIdx, multiPV);
@@ -722,6 +660,68 @@ bool Search::Worker::iterative_deepening() {
     }
 
     return uciPvSent;
+}
+
+void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int searchAgainCounter) {
+    // Reset aspiration window starting size
+    const Value average = rootMoves[pvIdx].averageScore;
+    int         delta   = 5 + threadIdx % 8 + std::abs(rootMoves[pvIdx].meanSquaredScore) / 11172;
+    Value       alpha   = std::max(average - delta, -VALUE_INFINITE);
+    Value       beta    = std::min(average + delta, VALUE_INFINITE);
+
+    // Start with a small aspiration window and, in the case of a fail
+    // high/low, enlarge the window progressively.
+    int failedHighCnt = 0;
+    while (true)
+    {
+        // Adjust the effective depth searched, but ensure at least one
+        // effective increment for every four searchAgain steps (see issue #2717).
+        const Depth adjustedDepth =
+          std::max(1, rootDepth - failedHighCnt - 3 * (searchAgainCounter + 1) / 4);
+        const Value bestValue = search<Root>(rootPos, ss, alpha, beta, adjustedDepth, false);
+
+        // Bring the best move to the front. It is critical that sorting
+        // is done with a stable algorithm because all the values but the
+        // first and eventually the new best one is set to -VALUE_INFINITE
+        // and we want to keep the same order for all the moves except the
+        // new PV that goes to the front. Note that in the case of MultiPV
+        // search the already searched PV lines are preserved.
+        std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + pvLast);
+
+        // If search has been stopped, we break immediately. Sorting is
+        // safe because RootMoves is still valid, although it refers to
+        // the previous iteration.
+        if (threads.stop || (bestValue > alpha && bestValue < beta))
+            return;
+
+        // When failing high/low give some update before a re-search. To avoid
+        // excessive output that could hang GUIs like Fritz 19, only start
+        // at nodes > 10M (rather than depth N, which can be reached quickly).
+        if (is_mainthread() && multiPV == 1 && nodes > NODES_LIMIT_OUTPUT)
+            main_manager()->output_pv(*this, threads, tt, rootDepth);
+
+        // In case of failing low/high increase aspiration window and re-search,
+        // otherwise exit the loop.
+        if (bestValue <= alpha)
+        {
+            beta  = alpha;
+            alpha = std::max(bestValue - delta, -VALUE_INFINITE);
+
+            failedHighCnt = 0;
+            if (is_mainthread())
+                main_manager()->stopOnPonderhit = false;
+        }
+        else
+        {
+            alpha = std::max(beta - delta, alpha);
+            beta  = std::min(bestValue + delta, VALUE_INFINITE);
+            ++failedHighCnt;
+        }
+
+        delta += 49 * delta / 128;
+
+        assert(alpha >= -VALUE_INFINITE && beta <= VALUE_INFINITE);
+    }
 }
 
 void Search::Worker::do_move(
