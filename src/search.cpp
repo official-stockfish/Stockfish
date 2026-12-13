@@ -115,6 +115,11 @@ Value to_corrected_static_eval(const Value v, const int cv) {
     return std::clamp(v + cv / 131072, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
 
+bool supports_eval_adjustment(const TTData& ttData, Value staticEval) {
+    return is_valid(ttData.value)
+        && (ttData.bound & (ttData.value > staticEval ? BOUND_LOWER : BOUND_UPPER));
+}
+
 void update_correction_history(const Position& pos,
                                Stack* const    ss,
                                Search::Worker& workerThread,
@@ -903,28 +908,19 @@ Value Search::Worker::search(
         ss->staticEval = eval = (ss - 2)->staticEval;
     else if (excludedMove)
         unadjustedStaticEval = eval = ss->staticEval;
-    else if (ss->ttHit)
-    {
-        // Never assume anything about values stored in TT
-        unadjustedStaticEval = ttData.eval;
-        if (!is_valid(unadjustedStaticEval))
-            unadjustedStaticEval = evaluate(pos);
-
-        ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
-
-        // ttValue can be used as a better position evaluation
-        if (is_valid(ttData.value)
-            && (ttData.bound & (ttData.value > eval ? BOUND_LOWER : BOUND_UPPER)))
-            eval = ttData.value;
-    }
     else
     {
-        unadjustedStaticEval = evaluate(pos);
-        ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        // Never assume anything about values stored in TT
+        unadjustedStaticEval = ttHit && is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
+        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        // ttValue can be used as a better position evaluation
+        eval =
+          ttHit && supports_eval_adjustment(ttData, ss->staticEval) ? ttData.value : ss->staticEval;
 
         // Static evaluation is saved as it was before adjustment by correction history
-        ttWriter.write(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_UNSEARCHED, Move::none(),
-                       unadjustedStaticEval, tt.generation());
+        if (!ttHit)
+            ttWriter.write(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_UNSEARCHED, Move::none(),
+                           unadjustedStaticEval, tt.generation());
     }
 
     // Set up the improving flag, which is true if current static evaluation is
@@ -1771,28 +1767,15 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     {
         const auto correctionValue = correction_value(*this, pos, ss);
 
-        if (ss->ttHit)
-        {
-            // Never assume anything about values stored in TT
-            unadjustedStaticEval = ttData.eval;
+        // Never assume anything about values stored in TT
+        unadjustedStaticEval = ttHit && is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
+        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
-            if (!is_valid(unadjustedStaticEval))
-                unadjustedStaticEval = evaluate(pos);
-
-            ss->staticEval = bestValue =
-              to_corrected_static_eval(unadjustedStaticEval, correctionValue);
-
-            // ttValue can be used as a better position evaluation
-            if (is_valid(ttData.value) && !is_decisive(ttData.value)
-                && (ttData.bound & (ttData.value > bestValue ? BOUND_LOWER : BOUND_UPPER)))
-                bestValue = ttData.value;
-        }
-        else
-        {
-            unadjustedStaticEval = evaluate(pos);
-            ss->staticEval       = bestValue =
-              to_corrected_static_eval(unadjustedStaticEval, correctionValue);
-        }
+        // ttValue can be used as a better position evaluation
+        bestValue =
+          ttHit && supports_eval_adjustment(ttData, ss->staticEval) && !is_decisive(ttData.value)
+            ? ttData.value
+            : ss->staticEval;
 
         // Stand pat. Return immediately if static value is at least beta
         if (bestValue >= beta)
