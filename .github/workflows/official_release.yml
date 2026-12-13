@@ -11,6 +11,9 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
 jobs:
   Matrix:
     runs-on: ubuntu-slim
@@ -49,8 +52,9 @@ jobs:
         env:
           RELEASE_TAG: ${{ inputs.release_tag }}
           RELEASE_TITLE: ${{ inputs.release_title }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
-          if [[ "${{ github.ref_name }}" != 'master' ]]; then
+          if [[ "$REF_NAME" != 'master' ]]; then
             echo 'Official releases must be dispatched from master.'
             exit 1
           fi
@@ -67,27 +71,37 @@ jobs:
 
       - name: Compute release metadata
         id: release_metadata
-        run: echo "release_tag=${{ inputs.release_tag }}" >> $GITHUB_OUTPUT
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: echo "release_tag=$RELEASE_TAG" >> $GITHUB_OUTPUT
 
       - name: Ensure tag does not already exist
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release view "${{ inputs.release_tag }}" >/dev/null 2>&1 && { echo 'Release already exists for this tag.'; exit 1; } || true
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: gh release view "$RELEASE_TAG" >/dev/null 2>&1 && { echo 'Release already exists for this tag.'; exit 1; } || true
 
       - name: Ensure git tag does not already exist
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh api "repos/${{ github.repository }}/git/ref/tags/${{ inputs.release_tag }}" >/dev/null 2>&1 && { echo 'Tag already exists.'; exit 1; } || true
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: gh api "repos/$REPOSITORY/git/ref/tags/$RELEASE_TAG" >/dev/null 2>&1 && { echo 'Tag already exists.'; exit 1; } || true
 
       - name: Create official release tag
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh api "repos/${{ github.repository }}/git/refs" -f ref="refs/tags/${{ inputs.release_tag }}" -f sha="${{ github.sha }}"
+          REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_SHA: ${{ github.sha }}
+        run: gh api "repos/$REPOSITORY/git/refs" -f ref="refs/tags/$RELEASE_TAG" -f sha="$RELEASE_SHA"
 
       - name: Create draft official release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release create "${{ inputs.release_tag }}" --draft --title "${{ inputs.release_title }}" --notes ''
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TITLE: ${{ inputs.release_title }}
+        run: gh release create "$RELEASE_TAG" --draft --title "$RELEASE_TITLE" --notes ''
 
   UniversalCompilation:
     needs: [Matrix]
