@@ -42,9 +42,6 @@ class PP_3Wide {
     using IndexList                      = ValueList<u16, 256>;
     using DiffType                       = DirtyPawnPairs;
 
-    static IndexType make_index(
-      Color perspective, Color color, Square from, Square to, Color pairedColor, Square ksq);
-
     static void append_active_indices(Color perspective, const Position& pos, IndexList& active);
 
     static void append_changed_indices(Color                   perspective,
