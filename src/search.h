@@ -143,6 +143,8 @@ struct RootMove {
         pv.push_back(m);
         previousPV.push_back(m);
     }
+    void
+    update_pv(Value value, Value alpha, Value beta, int selectiveDepth, const PVMoves& childPv);
     void update_statistics(Value value, u64 nodesSearched);
     bool extract_ponder_from_tt(const TranspositionTable& tt, Position& pos);
     bool is_inexact() const { return inexactLower || inexactUpper; }

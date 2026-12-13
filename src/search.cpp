@@ -1525,27 +1525,8 @@ moves_loop:  // When in check, search starts here
             // PV move or new best move?
             if (moveCount == 1 || value > alpha)
             {
-                rm.score = rm.uciScore = value;
-                rm.selDepth            = selDepth;
-                rm.unset_inexact();
-
-                if (value >= beta)
-                {
-                    rm.inexactLower = true;
-                    rm.uciScore     = beta;
-                }
-                else if (value <= alpha)
-                {
-                    rm.inexactUpper = true;
-                    rm.uciScore     = alpha;
-                }
-
-                rm.pv.resize(1);
-
                 assert((ss + 1)->pv);
-
-                for (Move pvMove : *(ss + 1)->pv)
-                    rm.pv.push_back(pvMove);
+                rm.update_pv(value, alpha, beta, selDepth, *(ss + 1)->pv);
 
                 // We record how often the best move has been changed in each iteration.
                 // This information is used for time management. In MultiPV mode,
@@ -2361,6 +2342,18 @@ void SearchManager::output_pv(Search::Worker&           worker,
 
         updates.onUpdateFull(info);
     }
+}
+
+void RootMove::update_pv(
+  Value value, Value alpha, Value beta, int selectiveDepth, const PVMoves& childPv) {
+    score        = value;
+    uciScore     = std::clamp(value, alpha, beta);
+    inexactLower = value >= beta;
+    inexactUpper = value <= alpha;
+    selDepth     = selectiveDepth;
+
+    pv.resize(1);
+    pv.insert(pv.end(), childPv.begin(), childPv.end());
 }
 
 void RootMove::update_statistics(Value value, u64 nodesSearched) {
