@@ -139,6 +139,27 @@ void update_correction_history(const Position& pos,
     }
 }
 
+bool can_probe_tablebase(const Position& pos, Depth depth, const TB::Config& config) {
+    if (!config.cardinality)
+        return false;
+
+    const int pieces = pos.count<ALL_PIECES>();
+    return pieces <= config.cardinality
+        && (pieces < config.cardinality || depth >= config.probeDepth) && pos.rule50_count() == 0
+        && !pos.can_castle(ANY_CASTLING);
+}
+
+std::pair<Value, Bound> tablebase_score(TB::WDLScore wdl, int ply, bool useRule50) {
+    const int drawRange = useRule50 ? 1 : 0;
+    // Use the range VALUE_TB to VALUE_TB_WIN_IN_MAX_PLY to score
+    if (wdl < -drawRange)
+        return {-VALUE_TB + ply, BOUND_UPPER};
+    if (wdl > drawRange)
+        return {VALUE_TB - ply, BOUND_LOWER};
+
+    return {VALUE_DRAW + 2 * wdl, BOUND_EXACT};
+}
+
 // Add a small random component to draw evaluations to avoid 3-fold blindness
 Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
 Value value_to_tt(Value v, int ply);
@@ -981,54 +1002,39 @@ Value Search::Worker::search(
     }
 
     // Step 7. Tablebases probe
-    if (!rootNode && !excludedMove && tbConfig.cardinality)
+    if (!rootNode && !excludedMove && can_probe_tablebase(pos, depth, tbConfig))
     {
-        int piecesCount = pos.count<ALL_PIECES>();
+        TB::ProbeState err;
+        TB::WDLScore   wdl = TB::probe_wdl(pos, &err);
 
-        if (piecesCount <= tbConfig.cardinality
-            && (piecesCount < tbConfig.cardinality || depth >= tbConfig.probeDepth)
-            && pos.rule50_count() == 0 && !pos.can_castle(ANY_CASTLING))
+        // Force check of time on the next occasion
+        if (is_mainthread())
+            main_manager()->callsCnt = 0;
+
+        if (err != TB::ProbeState::FAIL)
         {
-            TB::ProbeState err;
-            TB::WDLScore   wdl = TB::probe_wdl(pos, &err);
+            ++tbHits;
 
-            // Force check of time on the next occasion
-            if (is_mainthread())
-                main_manager()->callsCnt = 0;
+            const auto [tbValue, bound] = tablebase_score(wdl, ss->ply, tbConfig.useRule50);
 
-            if (err != TB::ProbeState::FAIL)
+            if (bound == BOUND_EXACT || (bound == BOUND_LOWER ? tbValue >= beta : tbValue <= alpha))
             {
-                ++tbHits;
+                ttWriter.write(posKey, value_to_tt(tbValue, ss->ply), ss->ttPv, bound,
+                               std::min(MAX_PLY - 1, depth + 6), Move::none(), VALUE_NONE,
+                               tt.generation());
 
-                int drawScore = tbConfig.useRule50 ? 1 : 0;
+                return tbValue;
+            }
 
-                Value tbValue = VALUE_TB - ss->ply;
-
-                // Use the range VALUE_TB to VALUE_TB_WIN_IN_MAX_PLY to score
-                value = wdl < -drawScore ? -tbValue
-                      : wdl > drawScore  ? tbValue
-                                         : VALUE_DRAW + 2 * wdl * drawScore;
-
-                Bound b = wdl < -drawScore ? BOUND_UPPER
-                        : wdl > drawScore  ? BOUND_LOWER
-                                           : BOUND_EXACT;
-
-                if (b == BOUND_EXACT || (b == BOUND_LOWER ? value >= beta : value <= alpha))
+            if (PvNode)
+            {
+                if (bound == BOUND_LOWER)
                 {
-                    ttWriter.write(posKey, value_to_tt(value, ss->ply), ss->ttPv, b,
-                                   std::min(MAX_PLY - 1, depth + 6), Move::none(), VALUE_NONE,
-                                   tt.generation());
-
-                    return value;
+                    bestValue = tbValue;
+                    alpha     = std::max(alpha, bestValue);
                 }
-
-                if (PvNode)
-                {
-                    if (b == BOUND_LOWER)
-                        bestValue = value, alpha = std::max(alpha, bestValue);
-                    else
-                        maxValue = value;
-                }
+                else
+                    maxValue = tbValue;
             }
         }
     }
