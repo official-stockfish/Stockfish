@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cassert>
 #include <filesystem>
+#include <initializer_list>
 #include <iosfwd>
 #include <memory>
 #include <ostream>
@@ -38,7 +39,7 @@
 #include "position.h"
 #include "search.h"
 #include "shm.h"
-#include "syzygy/tbprobe.h"
+#include "tablebases.h"
 #include "types.h"
 #include "uci.h"
 #include "ucioption.h"
@@ -118,17 +119,16 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("UCI_ShowWDL", Option(false));
 
-    options.add(  //
-      "SyzygyPath", Option("", [](const Option& o) {
-          Tablebases::init(o);
-          return std::nullopt;
-      }));
+#if defined(USE_SYZYGY) || defined(USE_CHESSTB)
+    // SyzygyPath and Syzygy50MoveRule are aliases of TBPath and TB50MoveRule
+    for (const char* name : {"TBPath", "SyzygyPath"})
+        options.add(name,
+                    Option("", [this](const Option&) { return Tablebases::set_path(options); }));
 
-    options.add("SyzygyProbeDepth", Option(1, 1, 100));
+    options.add("TB50MoveRule", Option(true));
 
     options.add("Syzygy50MoveRule", Option(true));
-
-    options.add("SyzygyProbeLimit", Option(7, 0, 7));
+#endif
 
     options.add(  //
       "EvalFile", Option(EvalFileDefaultName, [this](const Option& o) {
@@ -162,8 +162,11 @@ void Engine::search_clear() {
     tt.clear(threads);
     threads.clear();
 
+#ifdef USE_SYZYGY
     // TODO: does not work with multiple instances
-    Tablebases::init(options["SyzygyPath"]);  // Free mapped files
+    if (Tablebases::backend() == Tablebases::SYZYGY)
+        Syzygy::init(Tablebases::path(options));  // Free mapped files
+#endif
 }
 
 void Engine::set_on_update_no_moves(std::function<void(const Engine::InfoShort&)>&& f) {
