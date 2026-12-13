@@ -34,18 +34,18 @@ jobs:
         working-directory: matetrack
         run: pip install -r requirements.txt
 
-      - name: cache syzygy
+      - name: Restore syzygy
         id: cache-syzygy
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
            path: |
               matetrack/3-4-5-wdl/
               matetrack/3-4-5-dtz/
            key: key-syzygy
 
-      - name: cache syzygy test data
+      - name: Restore syzygy test data
         id: cache-syzygy-test
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
            path: Stockfish/tests/syzygy
            key: syzygy-test-9b9aa13
@@ -153,3 +153,21 @@ jobs:
             echo "At least one go-mate search did not yield expected mate, see matecheck4gm.out" >&2
             exit 1
           fi
+
+      - name: Save syzygy
+        if: github.ref == 'refs/heads/master' && steps.cache-syzygy.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+           path: |
+              matetrack/3-4-5-wdl/
+              matetrack/3-4-5-dtz/
+           key: key-syzygy
+
+      - name: Save syzygy test data
+        if: github.ref == 'refs/heads/master' && steps.cache-syzygy-test.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+           path: Stockfish/tests/syzygy
+           key: syzygy-test-9b9aa13

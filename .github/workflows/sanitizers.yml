@@ -89,9 +89,9 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Cache syzygy test data
+      - name: Restore syzygy test data
         id: cache-syzygy-test
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: tests/syzygy
           key: syzygy-test-9b9aa13
@@ -129,3 +129,11 @@ jobs:
           make clean
           make -j$(nproc) ARCH=x86-64-avx2 ${{ matrix.sanitizers.make_option }} debug=yes optimize=no build > /dev/null
           python3 ../tests/instrumented.py --${{ matrix.sanitizers.instrumented_option }} ${{ matrix.sanitizers.suites && format('--suites {0}', matrix.sanitizers.suites) || '' }} ./stockfish
+
+      - name: Save syzygy test data
+        if: github.ref == 'refs/heads/master' && steps.cache-syzygy-test.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: tests/syzygy
+          key: syzygy-test-9b9aa13
