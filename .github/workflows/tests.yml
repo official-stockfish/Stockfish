@@ -154,9 +154,21 @@ jobs:
           CMD ["sh", "src/script.sh"]
           EOF
 
+      - name: Restore Homebrew packages
+        if: runner.os == 'macOS'
+        id: cache-brew
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            /usr/local/Cellar
+            /opt/homebrew/Cellar
+          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}
+
       - name: Download required macOS packages
         if: runner.os == 'macOS'
-        run: brew install coreutils
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
 
       - name: Install GCC on macOS
         if: runner.os == 'macOS' && matrix.config.comp == 'gcc'
@@ -395,3 +407,13 @@ jobs:
           make -j$(nproc) ARCH=x86-64-avx2 build
           ../tests/perft.sh
           ../tests/reprosearch.sh
+
+      - name: Save Homebrew packages
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/master' && steps.cache-brew.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            /usr/local/Cellar
+            /opt/homebrew/Cellar
+          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}

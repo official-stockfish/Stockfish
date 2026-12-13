@@ -234,6 +234,20 @@ jobs:
       - name: Install Rosetta 2
         run: softwareupdate --install-rosetta --agree-to-license
 
+      - name: Restore Homebrew packages
+        id: cache-brew
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            /usr/local/Cellar
+            /opt/homebrew/Cellar
+          key: homebrew-${{ runner.arch }}-coreutils
+
+      - name: Install coreutils
+        run: |
+          brew install coreutils
+          echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
+
       - name: Build universal binary
         run: make -j$(nproc) -C src macos-lipo COMP=clang
 
@@ -254,6 +268,16 @@ jobs:
              .
              !.git
              !.output
+
+      - name: Save Homebrew packages
+        if: github.ref == 'refs/heads/master' && steps.cache-brew.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            /usr/local/Cellar
+            /opt/homebrew/Cellar
+          key: homebrew-${{ runner.arch }}-coreutils
 
   UniversalLinuxRISCV64:
     name: Linux riscv64
@@ -276,9 +300,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang-20 lld-20 llvm-20 g++-riscv64-linux-gnu
           echo "/usr/lib/llvm-20/bin" >> "$GITHUB_PATH"
-      - name: Cache qemu-user deb
+      - name: Restore qemu-user deb
         id: cache-qemu
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: /tmp/qemu.deb
           key: qemu-user-9.2.1+ds-1ubuntu5_amd64
@@ -291,6 +315,14 @@ jobs:
           dpkg -x /tmp/qemu.deb /tmp/qemu
           /tmp/qemu/usr/bin/qemu-riscv64 --version
           echo "/tmp/qemu/usr/bin" >> "$GITHUB_PATH"
+
+      - name: Save qemu-user deb
+        if: github.ref == 'refs/heads/master' && steps.cache-qemu.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: /tmp/qemu.deb
+          key: qemu-user-9.2.1+ds-1ubuntu5_amd64
       - name: Build universal binary
         run: |
           make -j$(nproc) -C src ARCH=riscv64-universal build \
