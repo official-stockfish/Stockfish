@@ -607,7 +607,7 @@ class NumaConfig {
             if (cpus.empty())
                 continue;
 
-            usize lastProcGroupIndex = *(cpus.begin()) / WIN_PROCESSOR_GROUP_SIZE;
+            usize lastProcGroupIndex = *cpus.begin() / WIN_PROCESSOR_GROUP_SIZE;
             for (CpuIndex c : cpus)
             {
                 const usize procGroupIndex = c / WIN_PROCESSOR_GROUP_SIZE;
@@ -899,7 +899,7 @@ class NumaConfig {
             GROUP_AFFINITY affinity;
             std::memset(&affinity, 0, sizeof(GROUP_AFFINITY));
             // We use an ordered set to be sure to get the smallest cpu number here.
-            const usize forcedProcGroupIndex = *(nodes[n].begin()) / WIN_PROCESSOR_GROUP_SIZE;
+            const usize forcedProcGroupIndex = *nodes[n].begin() / WIN_PROCESSOR_GROUP_SIZE;
             affinity.Group                   = static_cast<WORD>(forcedProcGroupIndex);
             for (CpuIndex c : nodes[n])
             {
