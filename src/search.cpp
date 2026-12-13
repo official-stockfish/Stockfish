@@ -193,6 +193,52 @@ bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
         && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
 }
 
+void recover_aborted_multipv(RootMoves& moves, usize pvIdx, usize multiPV) {
+    assert(pvIdx > 0 && pvIdx < multiPV);
+
+    const RootMove& completed     = moves[pvIdx - 1];
+    RootMove&       current       = moves[pvIdx];
+    const bool      completedLoss = is_loss(completed.score);
+
+    // In multiPV analysis we do not let aborted searches spoil
+    // mated-in/TB loss scores from a completed search in an earlier
+    // PV line. Hence we guard against an aborted pvIdx line overtaking
+    // pvIdx - 1 when pvIdx - 1 is a proven loss. Moreover, we do not
+    // trust an exact loss score from an aborted search.
+    if ((completedLoss && current < completed) || current.is_exact_loss())
+    {
+        // If previousScore is exact and worse than pvIdx - 1, we
+        // can safely use it. If it is equal, we make sure it cannot
+        // overtake pvIdx - 1.
+        if (current.previousScore != -VALUE_INFINITE && current.previousScoreExact
+            && current.previousScore <= completed.score)
+        {
+            current.score = current.uciScore = current.previousScore;
+            current.pv                       = current.previousPV;
+            current.unset_inexact();
+            current.previousScore = -VALUE_INFINITE;
+        }
+        // Otherwise, if we can, we cap the score to the best possible, and mark
+        // the score as inexact (also a valid excuse for the incomplete PV).
+        else
+        {
+            if (completedLoss)
+            {
+                current.score = current.uciScore = completed.score;
+                current.previousScore            = -VALUE_INFINITE;
+                current.pv.resize(1);
+            }
+            current.inexactUpper = completedLoss;
+            current.inexactLower = !completedLoss;
+        }
+    }
+
+    // Finally, we mark all loss scores from partially searched moves as inexact.
+    for (usize i = pvIdx + 1; i < multiPV; ++i)
+        if (moves[i].is_exact_loss())
+            moves[i].inexactLower = true;
+}
+
 }  // namespace
 
 Search::Worker::Worker(SharedState&                   sharedState,
@@ -477,53 +523,7 @@ bool Search::Worker::iterative_deepening() {
             }
 
             if (threads.stop && pvIdx)
-            {
-                // In multiPV analysis we do not let aborted searches spoil
-                // mated-in/TB loss scores from a completed search in an earlier
-                // PV line. Hence we guard against an aborted pvIdx line overtaking
-                // pvIdx - 1 when pvIdx - 1 is a proven loss. Moreover, we do not
-                // trust an exact loss score from an aborted search.
-                if ((is_loss(rootMoves[pvIdx - 1].score) && rootMoves[pvIdx] < rootMoves[pvIdx - 1])
-                    || rootMoves[pvIdx].is_exact_loss())
-                {
-                    // If previousScore is exact and worse than pvIdx - 1, we
-                    // can safely use it. If it is equal, we make sure it cannot
-                    // overtake pvIdx - 1.
-                    if (rootMoves[pvIdx].previousScore != -VALUE_INFINITE
-                        && rootMoves[pvIdx].previousScoreExact
-                        && rootMoves[pvIdx].previousScore <= rootMoves[pvIdx - 1].score)
-                    {
-                        rootMoves[pvIdx].score = rootMoves[pvIdx].uciScore =
-                          rootMoves[pvIdx].previousScore;
-                        rootMoves[pvIdx].previousScore = -VALUE_INFINITE;
-                        rootMoves[pvIdx].pv            = rootMoves[pvIdx].previousPV;
-                        rootMoves[pvIdx].unset_inexact();
-                    }
-
-                    // Otherwise, if we can, we cap the score to the best possible, and mark
-                    // the score as inexact (also a valid excuse for the incomplete PV).
-                    else
-                    {
-                        if (is_loss(rootMoves[pvIdx - 1].score))
-                        {
-                            rootMoves[pvIdx].score = rootMoves[pvIdx].uciScore =
-                              rootMoves[pvIdx - 1].score;
-                            rootMoves[pvIdx].previousScore = -VALUE_INFINITE;
-                            rootMoves[pvIdx].pv.resize(1);
-                            rootMoves[pvIdx].inexactUpper = true;
-                        }
-                        else
-                            rootMoves[pvIdx].inexactUpper = false;
-
-                        rootMoves[pvIdx].inexactLower = !rootMoves[pvIdx].inexactUpper;
-                    }
-                }
-
-                // Finally, we mark all loss scores from partially searched moves as inexact.
-                for (usize i = pvIdx + 1; i < multiPV; ++i)
-                    if (rootMoves[i].is_exact_loss())
-                        rootMoves[i].inexactLower = true;
-            }
+                recover_aborted_multipv(rootMoves, pvIdx, multiPV);
 
             if (multiPV > 1)
             {
