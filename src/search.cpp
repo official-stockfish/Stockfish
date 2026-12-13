@@ -1518,34 +1518,7 @@ moves_loop:  // When in check, search starts here
         {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
 
-            rm.effort += nodes - nodeCount;
-
-            u64 N      = nodes - nodeCount;
-            u64 E_prev = std::max(u64(1), rm.effort - N);
-
-            // Exponential moving average parameters for root move
-            constexpr u64 Scale          = 32;
-            constexpr u64 ChiNumerator   = 3;
-            constexpr u64 ChiDenominator = 2;   // Chi = 3/2 = 1.5
-            constexpr u64 MinWeight      = 12;  // 37.5% minimum weight
-            constexpr u64 MaxWeight      = 24;  // 75% maximum weight
-
-            u64 w     = std::clamp((Scale * N * ChiDenominator)
-                                     / (N * ChiDenominator + ChiNumerator * E_prev),
-                                   MinWeight, MaxWeight);
-            u64 w_mss = std::min(w, u64(16));
-            i64 v2    = i64(value) * std::abs(value);
-
-            if (rm.averageScore == -VALUE_INFINITE)
-                rm.averageScore = value;
-            else
-                rm.averageScore = Value((value * w + rm.averageScore * (Scale - w)) / Scale);
-
-            if (rm.meanSquaredScore == -VALUE_INFINITE * VALUE_INFINITE)
-                rm.meanSquaredScore = value * std::abs(value);
-            else
-                rm.meanSquaredScore =
-                  Value((v2 * w_mss + int64_t(rm.meanSquaredScore) * (Scale - w_mss)) / Scale);
+            rm.update_statistics(value, nodes - nodeCount);
 
             // PV move or new best move?
             if (moveCount == 1 || value > alpha)
@@ -2400,6 +2373,37 @@ void SearchManager::output_pv(Search::Worker&           worker,
         updates.onUpdateFull(info);
     }
 }
+
+void RootMove::update_statistics(Value value, u64 nodesSearched) {
+
+    const u64 previousEffort = std::max(u64(1), effort);
+    effort += nodesSearched;
+
+    // Exponential moving average parameters for root move
+    constexpr u64 Scale          = 32;
+    constexpr u64 ChiNumerator   = 3;
+    constexpr u64 ChiDenominator = 2;   // Chi = 3/2 = 1.5
+    constexpr u64 MinWeight      = 12;  // 37.5% minimum weight
+    constexpr u64 MaxWeight      = 24;  // 75% maximum weight
+
+    u64 w     = std::clamp((Scale * nodesSearched * ChiDenominator)
+                             / (nodesSearched * ChiDenominator + ChiNumerator * previousEffort),
+                           MinWeight, MaxWeight);
+    u64 w_mss = std::min(w, u64(16));
+    i64 v2    = i64(value) * std::abs(value);
+
+    if (averageScore == -VALUE_INFINITE)
+        averageScore = value;
+    else
+        averageScore = Value((value * w + averageScore * (Scale - w)) / Scale);
+
+    if (meanSquaredScore == -VALUE_INFINITE * VALUE_INFINITE)
+        meanSquaredScore = value * std::abs(value);
+    else
+        meanSquaredScore =
+          Value((v2 * w_mss + int64_t(meanSquaredScore) * (Scale - w_mss)) / Scale);
+}
+
 
 // Called in case we have no ponder move before exiting the search,
 // for instance, in case we stop the search during a fail high at root.
