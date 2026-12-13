@@ -164,7 +164,7 @@ jobs:
             /usr/local/opt
             /opt/homebrew/Cellar
             /opt/homebrew/opt
-          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}-v2
+          key: homebrew-${{ runner.arch }}-v3
 
       - name: Download required macOS packages
         if: runner.os == 'macOS'
@@ -174,7 +174,7 @@ jobs:
           echo "$(brew --prefix coreutils)/libexec/gnubin" >> $GITHUB_PATH
 
       - name: Install GCC on macOS
-        if: runner.os == 'macOS' && matrix.config.comp == 'gcc'
+        if: runner.os == 'macOS' && runner.arch == 'X64'
         run: |
           brew install gcc@11 || true
           brew link gcc@11 || true
@@ -422,4 +422,4 @@ jobs:
             /usr/local/opt
             /opt/homebrew/Cellar
             /opt/homebrew/opt
-          key: homebrew-${{ runner.arch }}-${{ matrix.config.comp }}-v2
+          key: homebrew-${{ runner.arch }}-v3

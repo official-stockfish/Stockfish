@@ -243,7 +243,7 @@ jobs:
             /usr/local/opt
             /opt/homebrew/Cellar
             /opt/homebrew/opt
-          key: homebrew-${{ runner.arch }}-coreutils-v2
+          key: homebrew-${{ runner.arch }}-v3
 
       - name: Install coreutils
         run: |
@@ -282,7 +282,7 @@ jobs:
             /usr/local/opt
             /opt/homebrew/Cellar
             /opt/homebrew/opt
-          key: homebrew-${{ runner.arch }}-coreutils-v2
+          key: homebrew-${{ runner.arch }}-v3
 
   UniversalLinuxRISCV64:
     name: Linux riscv64
