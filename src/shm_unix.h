@@ -208,7 +208,6 @@ class SharedMemory {
     static_assert(!std::is_pointer_v<T>, "T cannot be a pointer type");
 
    private:
-    std::string name_;
     void*       mapped_ptr_ = nullptr;
     T*          data_ptr_   = nullptr;  // = mapped_ptr_
 
@@ -235,7 +234,6 @@ class SharedMemory {
 
    public:
     explicit SharedMemory(const std::string& name, const TempRoot& tempRoot) noexcept :
-        name_(name),
         shared_dir_(tempRoot.prefix + "/" + make_sentinel_base(name)),
         init_lock_path_(shared_dir_ + "/init_lock"),
         socket_path_(shared_dir_ + "/" + std::to_string(getpid()) + "."
@@ -267,8 +265,6 @@ class SharedMemory {
 
     bool is_serving() const noexcept { return server_thread_.joinable(); }
 
-    const std::string& name() const noexcept { return name_; }
-
     const T& get() const noexcept {
         assert(data_ptr_ != nullptr);
 
@@ -277,7 +273,6 @@ class SharedMemory {
 
    private:
     void swap(SharedMemory& other) noexcept {
-        std::swap(name_, other.name_);
         std::swap(mapped_ptr_, other.mapped_ptr_);
         std::swap(data_ptr_, other.data_ptr_);
         std::swap(shared_dir_, other.shared_dir_);
