@@ -85,12 +85,11 @@ class AffineTransformSparseInput {
     }
 
     static constexpr IndexType get_weight_index(IndexType i) {
-#if (defined(USE_SSSE3) || defined(USE_LSX) || defined(USE_LASX) || (USE_NEON >= 8) \
-     || defined(USE_RVV) || (defined(USE_SSE2) && !defined(__VSX__)))
-        return get_weight_index_scrambled(i);
-#else
-        return i;
+#if !defined(USE_RVV) && (defined(USE_SSE2) || defined(USE_NEON))
+        if constexpr (ChunkSize == 1)
+            return i;
 #endif
+        return get_weight_index_scrambled(i);
     }
 
     // Read network parameters
@@ -456,7 +455,7 @@ class AffineTransformSparseInput {
 
     #undef RVV_SPARSE_PROPAGATE
 #else
-        // Use dense implementation for the other architectures.
+        // Use the fallback implementation for the other architectures.
         affine_transform_non_ssse3<InputDimensions, PaddedInputDimensions, OutputDimensions>(
           output, weights, biases, input);
 #endif

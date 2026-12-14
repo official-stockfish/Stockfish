@@ -289,10 +289,11 @@ using Tiling = SIMDTiling<Dimensions, Dimensions>;
 
     #else
 
-// Treat scalar impl as degenerate size-1 vector
+// Group adjacent weights so the compiler can vectorize across accumulator lanes.
 struct Tiling {
-    static constexpr int NumRegs    = 1;
-    static constexpr int TileHeight = 1;
+    static constexpr int NumRegs    = Is64Bit ? 32 : 16;
+    static constexpr int TileHeight = NumRegs;
+    static_assert(Dimensions % TileHeight == 0);
 };
 
 using vec_t    = i16;
