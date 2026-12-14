@@ -718,8 +718,8 @@ void Position::update_slider_blockers(Color c) const {
 
     Square ksq = square<KING>(c);
 
-    st->blockersForKing[c] = 0;
-    st->pinners[~c]        = 0;
+    Bitboard blockers = 0;
+    Bitboard pinnedBy = 0;
 
     // Snipers are sliders that attack 's' when a piece and other snipers are removed
     Bitboard snipers = ((attacks_bb(ROOK, ksq) & pieces(QUEEN, ROOK))
@@ -734,11 +734,12 @@ void Position::update_slider_blockers(Color c) const {
 
         if (b && !more_than_one(b))
         {
-            st->blockersForKing[c] |= b;
-            if (b & pieces(c))
-                st->pinners[~c] |= sniperSq;
+            blockers |= b;
+            pinnedBy |= square_bb(sniperSq) & (Bitboard(0) - bool(b & pieces(c)));
         }
     }
+    st->blockersForKing[c] = blockers;
+    st->pinners[~c] = pinnedBy;
 }
 
 
