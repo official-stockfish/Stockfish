@@ -146,18 +146,6 @@ match_flags() {
 	return 0
 }
 
-match_any_flags() {
-	for f; do
-		has_flag "$f" && return 0
-	done
-	return 1
-}
-
-# SSE3 is often exposed as "pni" in /proc/cpuinfo.
-match_sse3() {
-	match_any_flags sse3 pni
-}
-
 # AMD Excavator/Zen1/2 exclusion logic (used for bmi2 tier).
 # https://web.archive.org/web/20250821132355/https://en.wikichip.org/wiki/amd/cpuid
 # All of Bulldozer through Excavator are matched here, but pre-Excavator doesn't support bmi2 anyway
@@ -172,11 +160,6 @@ has_slow_bmi2() (
 match_not_slow_bmi2_and_flags() {
 	has_slow_bmi2 && return 1
 	match_flags "$@"
-}
-
-match_sse3_popcnt() {
-	has_flag popcnt || return 1
-	match_sse3
 }
 
 match_true() { return 0; }
@@ -234,8 +217,6 @@ x86-64-avxvnni|match_flags|avxvnni
 x86-64-bmi2|match_not_slow_bmi2_and_flags|bmi2
 x86-64-avx2|match_flags|avx2
 x86-64-sse41-popcnt|match_flags|sse41 popcnt
-x86-64-ssse3|match_flags|ssse3
-x86-64-sse3-popcnt|match_sse3_popcnt|
 x86-64|match_true|
 EOF
 	)
