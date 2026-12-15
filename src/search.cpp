@@ -361,6 +361,13 @@ bool Search::Worker::iterative_deepening() {
             rootMoves[i].previousScoreExact = i < multiPV;
         }
 
+        // The MultiPV sort below can move a proven mate ahead of moves with a higher
+        // tbRank, so bring moves of equal tbRank together again before grouping them.
+        if (tbConfig.rootInTB)
+            std::stable_sort(
+              rootMoves.begin(), rootMoves.end(),
+              [](const RootMove& a, const RootMove& b) { return a.tbRank > b.tbRank; });
+
         usize pvFirst = pvLast = 0;
 
         if (!threads.increaseDepth)
@@ -504,23 +511,24 @@ bool Search::Worker::iterative_deepening() {
                 // With rootInTB, tbRank may order rootMoves by DTZ: after a rep for wins,
                 // and for losses with drawing chances. For MultiPV analysis this can lead to
                 // a non-monotonic order of mate scores. So once search has proven a mate or
-                // mated-in score, we order such lines by mate score.
+                // mated-in score, we order such lines by mate score: proven mates first,
+                // proven losses last. tbRank is left as it is, because it decides which
+                // moves each line can choose from.
                 if (tbConfig.rootInTB)
                 {
-                    RootMove& searched = rootMoves[pvIdx];
-                    if (!searched.is_inexact())
-                    {
-                        assert(!((searched.tbRank >= 0 && is_mated(searched.score))
-                                 || (searched.tbRank <= 0 && is_mate(searched.score))));
-                        if (searched.tbRank > 0 && is_mate(searched.score))
-                            searched.tbRank = std::max(searched.tbRank, rootMoves[0].tbRank);
-                        else if (searched.tbRank < 0 && is_mated(searched.score))
-                            for (usize i = 0; i < multiPV; ++i)
-                                searched.tbRank = std::min(searched.tbRank, rootMoves[i].tbRank);
-                    }
+                    auto proven = [](const RootMove& rm) {
+                        return rm.is_inexact()    ? 0
+                             : is_mate(rm.score)  ? 1
+                             : is_mated(rm.score) ? -1
+                                                  : 0;
+                    };
                     std::stable_sort(rootMoves.begin(), rootMoves.begin() + pvIdx + 1,
-                                     [](const RootMove& a, const RootMove& b) {
-                                         return a.tbRank != b.tbRank ? a.tbRank > b.tbRank : a < b;
+                                     [&](const RootMove& a, const RootMove& b) {
+                                         if (proven(a) != proven(b))
+                                             return proven(a) > proven(b);
+                                         if (!proven(a) && a.tbRank != b.tbRank)
+                                             return a.tbRank > b.tbRank;
+                                         return a < b;
                                      });
                 }
                 else
