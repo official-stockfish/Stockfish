@@ -289,11 +289,15 @@ using Tiling = SIMDTiling<Dimensions, Dimensions>;
 
     #else
 
-// Treat scalar impl as degenerate size-1 vector
+// Scalar fallback: treat a run of consecutive columns as one "vector" tile, so each
+// feature row is read sequentially. A size-1 tile makes every load jump a whole
+// weight row (1-2 KiB) from the previous one, which thrashes small L1 caches.
 struct Tiling {
-    static constexpr int NumRegs    = 1;
-    static constexpr int TileHeight = 1;
+    static constexpr int NumRegs    = 32;
+    static constexpr int TileHeight = NumRegs;
 };
+
+static_assert(Dimensions % Tiling::TileHeight == 0);
 
 using vec_t    = i16;
 using vec_i8_t = i8;
