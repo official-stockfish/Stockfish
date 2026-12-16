@@ -684,6 +684,15 @@ bool Search::Worker::iterative_deepening() {
                     rm.inexactLower        = true;
                     rm.inexactUpper        = false;
                 }
+
+                // A pick without a score in the last two iterations failed low,
+                // so show the best score as an upper bound instead of an exact 0
+                else if (rm.previousScore == -VALUE_INFINITE)
+                {
+                    rm.score = rm.uciScore = bestScore;
+                    rm.inexactLower        = false;
+                    rm.inexactUpper        = true;
+                }
             }
             else if (is_loss(rm.score) && rm.score < bestScore)
             {
