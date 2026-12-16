@@ -412,6 +412,46 @@ class TestInteractive(metaclass=OrderedClassMembers):
         self.stockfish.send_command("ponderhit")
         self.stockfish.starts_with("bestmove")
 
+    # `go ponder` also has to honour `stop`: the GUI ends a pondering search that way
+    # when it has nothing to compare against, and the engine must answer with bestmove.
+    def test_go_ponder_returns_bestmove_on_stop(self):
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go ponder")
+
+        # Make sure the search is actually running before stopping it, so this exercises
+        # "stop a searching ponder" rather than "stop a search that never started".
+        self.stockfish.expect("info depth *")
+
+        self.stockfish.send_command("stop")
+        self.stockfish.starts_with("bestmove")
+
+    # `stop` is allowed at any time, including when no search is running. It must be a
+    # no-op and must not swallow the next command or leave the engine unresponsive.
+    def test_stop_without_search_keeps_engine_responsive(self):
+        self.stockfish.send_command("stop")
+        self.stockfish.send_command("isready")
+        self.stockfish.equals("readyok")
+
+    # A checkmated side to move has no legal moves: the engine reports mate 0 at depth 0
+    # and answers the (already finished) search with `bestmove (none)`.
+    def test_bestmove_none_on_checkmate(self):
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position fen 7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")
+        self.stockfish.send_command("go depth 5")
+
+        self.stockfish.expect("info depth 0 score mate 0")
+        self.stockfish.equals("bestmove (none)")
+
+    # Stalemate is a draw, not a mate: depth 0 reports cp 0, bestmove stays (none).
+    def test_bestmove_none_on_stalemate(self):
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position fen 7k/5Q2/6K1/8/8/8/8/8 b - - 0 1")
+        self.stockfish.send_command("go depth 5")
+
+        self.stockfish.expect("info depth 0 score cp 0")
+        self.stockfish.equals("bestmove (none)")
+
     def test_clear_hash(self):
         self.stockfish.send_command("setoption name Clear Hash")
 
@@ -525,7 +565,42 @@ class TestInteractive(metaclass=OrderedClassMembers):
         self.stockfish.send_command("setoption name MultiPV value 4")
         self.stockfish.send_command("position startpos")
         self.stockfish.send_command("go depth 5")
-        self.stockfish.starts_with("bestmove")
+
+        multipv_seen = set()
+
+        def check_multipv(output):
+            if output.startswith("info depth") and " multipv " in output:
+                multipv_seen.add(int(output.split(" multipv ")[1].split()[0]))
+                # Every reported pv has to carry at least one move.
+                assert re.search(r" pv \S+", output), output
+
+            return output.startswith("bestmove")
+
+        self.stockfish.check_output(check_multipv)
+        assert multipv_seen == {1, 2, 3, 4}, multipv_seen
+
+        self.stockfish.send_command("setoption name MultiPV value 1")
+
+    # MultiPV is capped by the number of legal moves: startpos has exactly 20, so asking
+    # for 30 must not produce multipv 21..30 lines nor crash the search.
+    def test_multipv_clamped_to_legal_moves(self):
+        self.stockfish.send_command("setoption name MultiPV value 30")
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go depth 1")
+
+        multipv_seen = set()
+
+        def check_multipv(output):
+            if output.startswith("info depth") and " multipv " in output:
+                multipv_seen.add(int(output.split(" multipv ")[1].split()[0]))
+
+            return output.startswith("bestmove")
+
+        self.stockfish.check_output(check_multipv)
+        assert max(multipv_seen) == 20, sorted(multipv_seen)
+
+        self.stockfish.send_command("setoption name MultiPV value 1")
 
     def test_fen_position_with_skill_level(self):
         self.stockfish.send_command("setoption name Skill Level value 10")
