@@ -1352,26 +1352,36 @@ void write_multiple_dirties(
 
 template<bool PutPiece>
 void write_slider_dirties(
-  __m512i indexes, __m512i rays, u64 sliders, u64 victims, DirtyThreats* dts) {
-    std::array<Piece, 64> pieces;
-    std::memcpy(pieces.data(), &rays, sizeof(pieces));
-    std::array<Square, 64> squares;
-    std::memcpy(squares.data(), &indexes, sizeof(squares));
+  __m512i squares, __m512i pieces, u64 sliders, u64 victims, DirtyThreats* dts) {
+    static_assert(sizeof(DirtyThreat) == 4);
 
-    for (; sliders; sliders &= sliders - 1, victims &= victims - 1)
-    {
-        const auto slider = __builtin_ctzll(sliders);
-        const auto victim = __builtin_ctzll(victims);
+    const int dt_count = popcount(victims);
+    assert(popcount(victims) == popcount(sliders) && dt_count <= 8);
 
-        const auto attacker   = pieces[slider];
-        const auto attackerSq = squares[slider];
-        const auto attacked   = pieces[(victim + 32) % 64];
-        const auto attackedSq = squares[(victim + 32) % 64];
+    if (dt_count == 0)
+        return;
 
-        dts->list.push_back({attacker, attacked, attackerSq, attackedSq, !PutPiece});
-    }
+    const auto compress = [](u64 m, __m512i v) {
+        return _mm256_cvtepu8_epi32(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(m, v)));
+    };
+    const auto flip = [](__m512i v) { return _mm512_shuffle_i64x2(v, v, 0b01001110); };
 
-    assert(!sliders && !victims);
+    auto* write = dts->list.make_space(dt_count);
+
+    auto p1  = compress(sliders, pieces);
+    auto sq1 = compress(sliders, squares);
+    auto p2  = compress(victims, flip(pieces));
+    auto sq2 = compress(victims, flip(squares));
+
+    p1  = _mm256_slli_epi32(p1, DirtyThreat::PcOffset);
+    sq1 = _mm256_slli_epi32(sq1, DirtyThreat::PcSqOffset);
+    p2  = _mm256_slli_epi32(p2, DirtyThreat::ThreatenedPcOffset);
+    sq2 = _mm256_slli_epi32(sq2, DirtyThreat::ThreatenedSqOffset);
+
+    auto dirties = _mm256_or_si256(_mm256_or_si256(p1, sq1), _mm256_or_si256(p2, sq2));
+    if constexpr (!PutPiece)
+        dirties = _mm256_or_si256(dirties, _mm256_set1_epi32(0x80000000));
+    _mm256_storeu_si256((__m256i*) write, dirties);
 }
 
 template<bool PutPiece, bool ComputeRay>
