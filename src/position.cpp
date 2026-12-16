@@ -1383,7 +1383,8 @@ void Position::update_piece_threats(Piece               pc,
 
     const auto squares = _mm512_loadu_epi8(Geometry::Permuations[s].data());
     const auto pieces  = _mm512_permutexvar_epi8(squares, _mm512_loadu_epi8(board.data()));
-    const auto pbit    = _mm512_shuffle_epi8(
+    const auto pbit    = _mm512_maskz_shuffle_epi8(
+      _mm512_cmpneq_epi8_mask(squares, _mm512_set1_epi8(SQ_NONE)),
       _mm512_broadcast_i32x4(_mm_loadu_epi8(Geometry::PieceToPieceBit.data())), pieces);
 
     const u64 closest = [&] {
