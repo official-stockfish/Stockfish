@@ -148,6 +148,12 @@ class MiniTestFramework:
                     self.failed_test_suites += 1
                     print(f"\n{RED_COLOR}Error: {e}{RESET_COLOR}")
                 finally:
+                    # A failing test aborts its suite before afterAll() runs, so engines
+                    # it started may still be alive. They have to be gone before the
+                    # temporary directory they run in is removed: on Windows a live
+                    # process keeps a handle on its working directory, and the failed
+                    # clean-up would replace the test summary with a PermissionError.
+                    Stockfish.terminate_leftovers()
                     os.chdir(original_cwd)
 
         self.__print_summary(round(time.time() - self.start_time, 2))
@@ -262,6 +268,10 @@ class MiniTestFramework:
 
 
 class Stockfish:
+    # Engines that have not been closed yet, so that a run can clean up after a suite
+    # that failed before its afterAll() ran.
+    live_instances: List["Stockfish"] = []
+
     def __init__(
         self,
         prefix: List[str],
@@ -280,7 +290,28 @@ class Stockfish:
         self.output_queue = queue.Queue()
         self.reader_thread = None
 
+        Stockfish.live_instances.append(self)
+
         self.start()
+
+    @classmethod
+    def terminate_leftovers(cls):
+        for instance in list(cls.live_instances):
+            instance.terminate()
+
+        cls.live_instances.clear()
+
+    def terminate(self):
+        if not isinstance(self.process, subprocess.Popen):
+            return  # cli runs are already finished
+
+        if self.process.poll() is None:
+            self.process.kill()
+
+        try:
+            self.process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
 
     def _check_process_alive(self):
         if not self.process or self.process.poll() is not None:
@@ -419,6 +450,9 @@ class Stockfish:
         self.send_command("quit")
 
     def close(self):
+        if self in Stockfish.live_instances:
+            Stockfish.live_instances.remove(self)
+
         if self.process:
             self.process.stdin.close()
             self.process.stdout.close()
