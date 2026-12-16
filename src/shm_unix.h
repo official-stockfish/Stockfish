@@ -538,12 +538,22 @@ class SharedMemory {
 
             if (creator)
             {
-                // Creator is responsible for initialization
-                *mapped_mem = initial_value;
-
 #if defined(__linux__)
+                // Set up the huge pages before writing the data. Writing first would fault in
+                // every small page, only for MADV_COLLAPSE to copy them all into huge pages.
+                // Empty memory cannot be collapsed, so touch one byte in each huge page.
+                constexpr usize HugePageSize = 2 * 1024 * 1024;  // 2MB page size assumed
+
+                auto* bytes = reinterpret_cast<volatile char*>(mapped_mem);
+                for (usize i = 0; i < sizeof(T); i += HugePageSize)
+                    bytes[i] = 0;
+
+                // Best effort, if this fails the data is written to small pages instead
                 (void) madvise(mapped_mem, sizeof(T), MADV_COLLAPSE);
 #endif
+
+                // Creator is responsible for initialization
+                *mapped_mem = initial_value;
             }
 
             mapped_ptr_ = data_ptr_ = mapped_mem;
