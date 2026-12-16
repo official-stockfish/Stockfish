@@ -183,11 +183,11 @@ class Position {
     void compute_threats() const;
 
     // Other helpers
-    template<bool PutPiece, bool ComputeRay = true>
+    template<bool PutPiece, bool ComputeRay = true, class NoRaysContaining = std::nullptr_t>
     void update_piece_threats(Piece               pc,
                               Square              s,
                               DirtyThreats* const dts,
-                              Bitboard            noRaysContaining = -1ULL) const;
+                              NoRaysContaining    noRaysContaining = nullptr) const;
     void move_piece(Square from, Square to, DirtyThreats* const dts = nullptr);
     template<bool Do>
     void do_castling(Color               us,
@@ -403,16 +403,23 @@ inline void Position::move_piece(Square from, Square to, DirtyThreats* const dts
     Bitboard fromTo = from | to;
 
     if (dts)
-        update_piece_threats<false>(pc, from, dts, fromTo);
+        update_piece_threats<false>(pc, from, dts, to);
 
     byTypeBB[ALL_PIECES] ^= fromTo;
     byTypeBB[type_of(pc)] ^= fromTo;
     byColorBB[color_of(pc)] ^= fromTo;
+#ifdef USE_AVX512ICL
+    __m512i mb = _mm512_loadu_si512(board.data());
+    mb         = _mm512_mask_blend_epi8(square_bb(from), mb, _mm512_set1_epi8(NO_PIECE));
+    mb         = _mm512_mask_blend_epi8(square_bb(to), mb, _mm512_set1_epi8(pc));
+    _mm512_storeu_si512(board.data(), mb);
+#else
     board[from] = NO_PIECE;
     board[to]   = pc;
+#endif
 
     if (dts)
-        update_piece_threats<true>(pc, to, dts, fromTo);
+        update_piece_threats<true>(pc, to, dts, from);
 }
 
 inline void Position::swap_piece(Square s, Piece pc, DirtyThreats* const dts) {

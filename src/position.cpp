@@ -1384,12 +1384,12 @@ void write_slider_dirties(
     _mm256_storeu_si256((__m256i*) write, dirties);
 }
 
-template<bool PutPiece, bool ComputeRay>
+template<bool PutPiece, bool ComputeRay, class NoRaysContaining>
 void Position::update_piece_threats(Piece               pc,
                                     Square              s,
                                     DirtyThreats* const dts,
                                     // Silence spurious warning on GCC 10
-                                    [[maybe_unused]] Bitboard noRaysContaining) const {
+                                    [[maybe_unused]] NoRaysContaining noRaysContaining) const {
 
     const auto squares = _mm512_loadu_epi8(Geometry::Permuations[s].data());
     const auto pieces  = _mm512_permutexvar_epi8(squares, _mm512_loadu_epi8(board.data()));
@@ -1402,20 +1402,34 @@ void Position::update_piece_threats(Piece               pc,
         const u64 o        = occupied | 0x8181818181818181ULL;
         return (o ^ (o - 0x0303030303030303ULL)) & occupied;
     }();
-    const u64 outgoing = Geometry::OutgoingThreatsMask[pc] & closest;
-    const u64 incoming =
-      non_zero(_mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::IncomingThreatsMask.data())))
-      & closest;
 
-    write_multiple_dirties<PutPiece, false>(squares, pieces, outgoing, pc, s, dts);
-    write_multiple_dirties<PutPiece, true>(squares, pieces, incoming, pc, s, dts);
+    if (type_of(pc) != KING)
+    {
+        const u64 outgoing = Geometry::OutgoingThreatsMask[pc] & closest;
+        const u64 incoming =
+          non_zero(_mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::IncomingThreatsMask.data())))
+          & closest;
+
+        write_multiple_dirties<PutPiece, false>(squares, pieces, outgoing, pc, s, dts);
+        write_multiple_dirties<PutPiece, true>(squares, pieces, incoming, pc, s, dts);
+    }
 
     if constexpr (ComputeRay)
     {
-        const u64 victims = ray_flip(closest & 0xFEFEFEFEFEFEFEFE);
+        const u64 closest2 = [&] {
+            if constexpr (std::is_same_v<NoRaysContaining, std::nullptr_t>)
+                return closest;
+            else
+            {
+                return closest
+                     & _mm512_cmpneq_epi8_mask(squares, _mm512_set1_epi8(noRaysContaining));
+            }
+        }();
+
+        const u64 victims = ray_flip(closest2 & 0xFEFEFEFEFEFEFEFE);
         const u64 sliders =
           non_zero(_mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::SliderMask.data())))
-          & closest;
+          & closest2;
         const u64 discoveries = ray_fill(victims) & ray_fill(sliders);
 
         write_slider_dirties<PutPiece>(squares, pieces, sliders & discoveries,
@@ -1438,12 +1452,12 @@ constexpr bool can_slider_threat(Piece pc, Piece slider) {
     return type_of(pc) != QUEEN || type_of(slider) == QUEEN;
 }
 
-template<bool PutPiece, bool ComputeRay>
+template<bool PutPiece, bool ComputeRay, class NoRaysContaining>
 void Position::update_piece_threats(Piece               pc,
                                     Square              s,
                                     DirtyThreats* const dts,
                                     // Silence spurious warning on GCC 10
-                                    [[maybe_unused]] Bitboard noRaysContaining) const {
+                                    [[maybe_unused]] NoRaysContaining noRaysContaining) const {
     const Bitboard occupied         = pieces();
     const auto [bAttacks, rAttacks] = both_attacks_bb(s, occupied);
     const Bitboard  sliderAttacks   = bAttacks | rAttacks;
@@ -1452,6 +1466,13 @@ void Position::update_piece_threats(Piece               pc,
     const Bitboard  sliders = (pieces(BISHOP, QUEEN) & bAttacks) | (pieces(ROOK, QUEEN) & rAttacks);
 
     auto process_sliders = [&](bool addDirectAttacks) {
+        const Bitboard noRaysContainingBB = [&] {
+            if constexpr (std::is_same_v<NoRaysContaining, std::nullptr_t>)
+                return -1;
+            else
+                return s | noRaysContaining;
+        }();
+
         Bitboard b = sliders;
         while (b)
         {
@@ -1462,7 +1483,7 @@ void Position::update_piece_threats(Piece               pc,
             const Bitboard discovered = ray & sliderAttacks & occupiedNoK;
 
             assert(!more_than_one(discovered));
-            if (discovered && (ray & noRaysContaining) != noRaysContaining)
+            if (discovered && (ray & noRaysContainingBB) != noRaysContainingBB)
             {
                 const Square threatenedSq = lsb(discovered);
                 const Piece  threatenedPc = piece_on(threatenedSq);
