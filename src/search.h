@@ -129,7 +129,6 @@ struct Stack {
     bool                      ttHit;
     bool                      followPV;
     int                       cutoffCnt;
-    int                       reduction;
     int                       priorNMPFailHigh;
 };
 
@@ -354,7 +353,7 @@ class Worker {
     // This is the main search function, for both PV and non-PV nodes
     template<NodeType nodeType>
     Value
-    search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, const bool cutNode);
+    search(Position& pos, Stack* ss, Value alpha, Value beta, Depth depth, const bool cutNode, int priorReduction = 0);
 
     // Quiescence search function, which is called by the main search
     template<NodeType nodeType>
