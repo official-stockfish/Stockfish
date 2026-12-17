@@ -580,7 +580,7 @@ void Position::set_extra_bitboards() const {
 
 void Position::compute_threats() const {
 
-    const Bitboard occ  = pieces() ^ square<KING>(sideToMove);
+    const Bitboard occ  = pieces() ^ pieces(sideToMove, KING);
     const Color    them = ~sideToMove;
 
     const Bitboard pawns   = xattacks_by(PAWN, them, occ);
@@ -588,7 +588,7 @@ void Position::compute_threats() const {
     const Bitboard bishops = xattacks_by(BISHOP, them, occ);
     const Bitboard rooks   = xattacks_by(ROOK, them, occ);
     const Bitboard queens  = xattacks_by(QUEEN, them, occ);
-    const Bitboard king    = xattacks_by(KING, them, occ);
+    const Bitboard king    = attacks_bb(KING, square<KING>(them));
 
     st->threats[PAWN]       = pawns;
     st->threats[KNIGHT]     = knights;
