@@ -357,6 +357,7 @@ template<int sign>
 sf_always_inline Tile apply_feature_single([[maybe_unused]] IndexType j, Tile acc, const i8* data) {
     static_assert(sign == +1 || sign == -1);
     [[maybe_unused]] auto* column = reinterpret_cast<const vec_i8_t*>(data);
+    prefetch_next_tile(data);
     #ifdef USE_NEON
     UNROLLED_FOR (IndexType k = 0; k < Tiling::NumRegs; k += 2)
     {
@@ -388,9 +389,8 @@ sf_always_inline Tile apply_feature_single([[maybe_unused]] IndexType j, Tile ac
         }
     }
     #elif defined(USE_PAIRED_WIDENING_ADD) \
-      || (defined(USE_SSE2) && !defined(__wasm__) && !defined(__VSX__))
+      || (defined(USE_SSE2) && !defined(USE_AVX2) && !defined(__wasm__) && !defined(__VSX__))
     static_assert(Tiling::NumRegs % 2 == 0);
-    prefetch_next_tile(data);
     const vec_t zero = vec_zero();
     UNROLLED_FOR (IndexType k = 0; k < Tiling::NumRegs; k += 2)
     {
