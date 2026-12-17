@@ -1229,6 +1229,7 @@ constexpr auto Permuations = []() constexpr {
 enum PieceBit : u8 {
     PBIT_WHITE_PAWN = 0b00000001,
     PBIT_BLACK_PAWN = 0b00000010,
+    PBIT_PAWN       = 0b00000011,
     PBIT_KNIGHT     = 0b00000100,
     PBIT_BISHOP     = 0b00001000,
     PBIT_ROOK       = 0b00010000,
@@ -1236,6 +1237,10 @@ enum PieceBit : u8 {
     PBIT_KING       = 0b01000000,
     PBIT_NONE       = 0b10000000,
 };
+
+constexpr PieceBit operator|(PieceBit a, PieceBit b) {
+    return static_cast<PieceBit>(static_cast<u8>(a) | static_cast<u8>(b));
+}
 
 constexpr auto PieceToPieceBit = [] {
     std::array<PieceBit, 16> lut{};
@@ -1256,11 +1261,11 @@ constexpr auto PieceToPieceBit = [] {
 
 constexpr auto IncomingThreatsMask = [] {
     // PBIT_KING removed due to no king threats
-    constexpr auto ORTH      = static_cast<PieceBit>(PBIT_QUEEN | PBIT_ROOK);
-    constexpr auto DIAG      = static_cast<PieceBit>(PBIT_QUEEN | PBIT_BISHOP);
-    constexpr auto ORTH_NEAR = static_cast<PieceBit>(PBIT_QUEEN | PBIT_ROOK);
-    constexpr auto WHTE_PAWN = static_cast<PieceBit>(PBIT_QUEEN | PBIT_BISHOP | PBIT_WHITE_PAWN);
-    constexpr auto BLCK_PAWN = static_cast<PieceBit>(PBIT_QUEEN | PBIT_BISHOP | PBIT_BLACK_PAWN);
+    constexpr auto ORTH      = PBIT_QUEEN | PBIT_ROOK;
+    constexpr auto DIAG      = PBIT_QUEEN | PBIT_BISHOP;
+    constexpr auto ORTH_NEAR = PBIT_QUEEN | PBIT_ROOK;
+    constexpr auto WHTE_PAWN = PBIT_QUEEN | PBIT_BISHOP | PBIT_WHITE_PAWN;
+    constexpr auto BLCK_PAWN = PBIT_QUEEN | PBIT_BISHOP | PBIT_BLACK_PAWN;
 
     return std::array<PieceBit, 64>{
       PBIT_KNIGHT, ORTH_NEAR, ORTH, ORTH, ORTH, ORTH, ORTH, ORTH,  // N
@@ -1293,8 +1298,8 @@ constexpr auto OutgoingThreatsMask = [] {
 
 constexpr auto SliderMask = [] {
     // PBIT_KING removed due to no king threats
-    constexpr auto ORTH = static_cast<PieceBit>(PBIT_QUEEN | PBIT_ROOK);
-    constexpr auto DIAG = static_cast<PieceBit>(PBIT_QUEEN | PBIT_BISHOP);
+    constexpr auto ORTH = PBIT_QUEEN | PBIT_ROOK;
+    constexpr auto DIAG = PBIT_QUEEN | PBIT_BISHOP;
 
     return std::array<PieceBit, 64>{
       PBIT_NONE, ORTH, ORTH, ORTH, ORTH, ORTH, ORTH, ORTH,  // N
@@ -1306,6 +1311,42 @@ constexpr auto SliderMask = [] {
       PBIT_NONE, ORTH, ORTH, ORTH, ORTH, ORTH, ORTH, ORTH,  // W
       PBIT_NONE, DIAG, DIAG, DIAG, DIAG, DIAG, DIAG, DIAG,  // NW
     };
+}();
+
+constexpr auto OutgoingInclusions = [] {
+    // Indexed by attacker
+    std::array<PieceBit, 16> lut{};
+    lut[W_PAWN]   = PBIT_KNIGHT | PBIT_ROOK;
+    lut[B_PAWN]   = PBIT_KNIGHT | PBIT_ROOK;
+    lut[W_KNIGHT] = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[B_KNIGHT] = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[W_BISHOP] = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK;
+    lut[B_BISHOP] = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK;
+    lut[W_ROOK]   = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK;
+    lut[B_ROOK]   = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK;
+    lut[W_QUEEN]  = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[B_QUEEN]  = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[W_KING]   = PBIT_NONE;
+    lut[B_KING]   = PBIT_NONE;
+    return lut;
+}();
+
+constexpr auto IncomingInclusions = [] {
+    // Indexed by victim
+    std::array<PieceBit, 16> lut{};
+    lut[W_PAWN]   = PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[B_PAWN]   = PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[W_KNIGHT] = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[B_KNIGHT] = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[W_BISHOP] = PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[B_BISHOP] = PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[W_ROOK]   = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[B_ROOK]   = PBIT_PAWN | PBIT_KNIGHT | PBIT_BISHOP | PBIT_ROOK | PBIT_QUEEN;
+    lut[W_QUEEN]  = PBIT_KNIGHT | PBIT_QUEEN;
+    lut[B_QUEEN]  = PBIT_KNIGHT | PBIT_QUEEN;
+    lut[W_KING]   = PBIT_NONE;
+    lut[B_KING]   = PBIT_NONE;
+    return lut;
 }();
 
 }
@@ -1406,9 +1447,14 @@ void Position::update_piece_threats(Piece               pc,
 
     if (type_of(pc) != KING)
     {
-        const u64 outgoing = Geometry::OutgoingThreatsMask[pc] & closest;
+        const u64 outgoing =
+          Geometry::OutgoingThreatsMask[pc]
+          & non_zero(_mm512_and_si512(pbit, _mm512_set1_epi8(Geometry::OutgoingInclusions[pc])))
+          & closest;
         const u64 incoming =
-          non_zero(_mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::IncomingThreatsMask.data())))
+          non_zero(_mm512_and_si512(
+            _mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::IncomingThreatsMask.data())),
+            _mm512_set1_epi8(Geometry::IncomingInclusions[pc])))
           & closest;
 
         write_multiple_dirties<PutPiece, false>(squares, pieces, outgoing, pc, s, dts);
