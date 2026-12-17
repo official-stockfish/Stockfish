@@ -806,6 +806,14 @@ Value Search::Worker::search(
     SearchedList capturesSearched;
     SearchedList quietsSearched;
 
+    // Step 1. Initialize node
+    ss->inCheck   = pos.checkers();
+    ss->moveCount = 0;
+    ss->followPV  =
+      rootNode
+      || ((ss - 1)->followPV && static_cast<usize>(ss->ply - 1) < lastIterationIdxPV.size()
+          && (ss - 1)->currentMove == lastIterationIdxPV[ss->ply - 1]);
+
     // Check for the available remaining time
     if (is_mainthread())
         main_manager()->check_time(*this);
@@ -816,12 +824,12 @@ Value Search::Worker::search(
 
     if (!rootNode)
     {
-        // Step 1. Check for aborted search or immediate draw
+        // Step 2. Check for aborted search or immediate draw
         if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply)
             || ss->ply >= MAX_PLY)
             return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
 
-        // Step 2. Mate distance pruning. Even if we mate at the next move our score
+        // Step 3. Mate distance pruning. Even if we mate at the next move our score
         // would be at best mate_in(ss->ply + 1), but if alpha is already bigger because
         // a shorter mate was found upward in the tree then there is no need to search
         // because we will never beat the current alpha. Equal and opposite logic applies
@@ -834,23 +842,16 @@ Value Search::Worker::search(
 
     assert(0 <= ss->ply && ss->ply < MAX_PLY);
 
-    // Step 1. Initialize node
     const Color us             = pos.side_to_move();
-    ss->inCheck                = pos.checkers();
     const bool  priorCapture   = pos.captured_piece();
     const Move  excludedMove   = ss->excludedMove;
     const int   priorReduction = (ss - 1)->reduction;
 
     const Square prevSq = (ss - 1)->currentMove.is_ok() ? (ss - 1)->currentMove.to_sq() : SQ_NONE;
-    ss->moveCount       = 0;
     (ss - 1)->reduction = 0;
     ss->statScore       = 0;
     (ss + 2)->cutoffCnt = 0;
     (ss + 1)->priorNMPFailHigh = 0;
-    ss->followPV =
-      rootNode
-      || ((ss - 1)->followPV && static_cast<usize>(ss->ply - 1) < lastIterationIdxPV.size()
-          && (ss - 1)->currentMove == lastIterationIdxPV[ss->ply - 1]);
 
     bestValue = -VALUE_INFINITE;
     maxValue  = VALUE_INFINITE;
