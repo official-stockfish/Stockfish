@@ -1510,10 +1510,8 @@ void Position::update_piece_threats(Piece               pc,
     }
 }
 
-void Position::update_piece_threats_on_move(Piece               pc,
-                                            Square              from,
-                                            Square              to,
-                                            DirtyThreats* const dts) {
+void update_piece_threats_on_move(
+  std::array<Piece, SQUARE_NB>& board, Piece pc, Square from, Square to, DirtyThreats* const dts) {
     using namespace Geometry;
 
     __m512i    mb        = _mm512_loadu_si512(board.data());
@@ -1558,6 +1556,32 @@ void Position::update_piece_threats_on_move(Piece               pc,
                                 src_victims & src_discoveries, dts);
     write_slider_dirties<true>(dst_squares, dst_pieces, dst_sliders & dst_discoveries,
                                dst_victims & dst_discoveries, dts);
+}
+
+void update_piece_threats_on_mutate(
+  std::array<Piece, SQUARE_NB>& board, Piece oldPc, Piece pc, Square s, DirtyThreats* const dts) {
+    using namespace Geometry;
+
+    __m512i    mb        = _mm512_loadu_si512(board.data());
+    const auto src_board = mb;
+
+    mb = _mm512_mask_blend_epi8(square_bb(s), mb, _mm512_set1_epi8(pc));
+    _mm512_storeu_si512(board.data(), mb);
+
+    const auto [squares, valid] = rayspace_permutation_for(s);
+    const auto pieces           = permute_board(squares, src_board);
+    const auto pbit             = convert_pieces_to_pbit(valid, pieces);
+    const u64  closest          = find_closest(pbit);
+
+    const u64 old_outgoing = outgoing_threats(oldPc, pbit, closest);
+    const u64 old_incoming = incoming_threats(oldPc, pbit, closest);
+    const u64 new_outgoing = outgoing_threats(pc, pbit, closest);
+    const u64 new_incoming = incoming_threats(pc, pbit, closest);
+
+    write_multiple_dirties<false, false>(squares, pieces, old_outgoing, oldPc, s, dts);
+    write_multiple_dirties<false, true>(squares, pieces, old_incoming, oldPc, s, dts);
+    write_multiple_dirties<true, false>(squares, pieces, new_outgoing, pc, s, dts);
+    write_multiple_dirties<true, true>(squares, pieces, new_incoming, pc, s, dts);
 }
 
 #else
