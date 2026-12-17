@@ -262,7 +262,11 @@ class AffineTransformSparseInput {
             #endif
         #endif
 
-        #ifdef FIX_GCC15_MISOPTIMIZATION
+        // GCC also folds the AVX2 block offsets into the per-bit index,
+        // costing two extra adds for every nonzero input chunk.
+        #if defined(FIX_GCC15_MISOPTIMIZATION) \
+          || (defined(USE_AVX2) && !defined(USE_AVXVNNI) && defined(__GNUC__) \
+              && !defined(__clang__))
             asm("" : "+r"(base_addr), "+r"(weights_base));  // opt barrier
         #endif
 
