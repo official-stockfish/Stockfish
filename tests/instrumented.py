@@ -5,6 +5,7 @@ import subprocess
 import pathlib
 import os
 import fnmatch
+import shutil
 
 from testing import (
     EPD,
@@ -681,6 +682,58 @@ class TestSyzygy(metaclass=OrderedClassMembers):
 
         self.stockfish.expect("bestmove *")
         self.stockfish.send_command("setoption name Syzygy50MoveRule value true")
+
+    # After this history Black draws with b8c8: White's only winning move c5c6 would
+    # then repeat a position for the third time. With Syzygy50MoveRule off nothing
+    # ended the PV extension in drawn positions, and the search never sent bestmove.
+    def test_syzygy_repetition_draw_50_move_rule_off(self):
+        self.stockfish.send_command("setoption name Syzygy50MoveRule value false")
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command(
+            "position fen 2k5/8/3P4/2K5/8/8/8/8 w - - 0 100 moves c5c6 c8b8 c6b5 b8c8 b5c6 c8b8 c6c5"
+        )
+        self.stockfish.send_command("go depth 8")
+
+        def check_output(output):
+            if output.startswith("info") and " score " in output:
+                assert "score cp 0" in output, output
+            return output.startswith("bestmove")
+
+        self.stockfish.check_output(check_output)
+        self.stockfish.send_command("setoption name Syzygy50MoveRule value true")
+
+    # With Syzygy50MoveRule off and only WDL tables, root_probe_wdl() still scored
+    # every move past the 50-move mark as a draw. Once the PV crossed that mark,
+    # syzygy_extend_pv() kept extending it forever and the search never sent
+    # bestmove, not even after stop. From a halfmove clock of 94 a PV of five plies
+    # gets there. With the rule off KRvK is won whatever the clock, so every score
+    # must be a win.
+    def test_syzygy_wdl_only_50_move_rule_off(self):
+        wdl_path = os.path.abspath("syzygy_wdl")
+        os.makedirs(wdl_path, exist_ok=True)
+        for table in (PATH / "syzygy").glob("*.rtbw"):
+            shutil.copy(table, wdl_path)
+
+        self.stockfish.send_command(f"setoption name SyzygyPath value {wdl_path}")
+        self.stockfish.expect(
+            "info string Found 35 WDL and 0 DTZ tablebase files (up to 4-man)."
+        )
+        self.stockfish.send_command("setoption name Syzygy50MoveRule value false")
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position fen 8/8/8/2k5/3R4/5K2/8/8 w - - 94 150")
+        self.stockfish.send_command("go depth 10")
+
+        def check_output(output):
+            if output.startswith("info") and " score " in output:
+                assert "score cp 20000" in output or "score mate" in output, output
+            return output.startswith("bestmove")
+
+        self.stockfish.check_output(check_output)
+
+        self.stockfish.send_command("setoption name Syzygy50MoveRule value true")
+        self.stockfish.send_command(
+            f"setoption name SyzygyPath value {os.path.join(PATH, 'syzygy')}"
+        )
 
 class TestCastlingRightsSanitization(metaclass=OrderedClassMembers):
     def beforeAll(self):

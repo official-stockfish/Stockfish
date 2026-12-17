@@ -2297,8 +2297,19 @@ void syzygy_extend_pv(const OptionsMap&         options,
         // The winning side tries to minimize DTZ, the losing side maximizes it
         TB::Config config = TB::rank_root_moves(options, pos, legalMoves, true, time_abort);
 
+        if (!config.rootInTB)
+            break;
+
+        // If the best move only draws, so does the PV. Without DTZ we do not follow
+        // it, and without the 50-move rule nothing would end it, so we stop here
+        if (legalMoves[0].tbScore == VALUE_DRAW && (!config.dtzRanked || !rule50))
+        {
+            v = VALUE_DRAW;
+            break;
+        }
+
         // If DTZ is not available we might not find a mate, so we bail out
-        if (!config.rootInTB || config.cardinality > 0)
+        if (!config.dtzRanked)
             break;
 
         ply++;
@@ -2308,7 +2319,7 @@ void syzygy_extend_pv(const OptionsMap&         options,
         pos.do_move(pvMove);
     }
 
-    // Finding a draw in this function is an exceptional case, that cannot happen when rule50 is false or
+    // Finding a draw in this function is an exceptional case, that cannot happen
     // during engine game play, since we have a winning score, and play correctly
     // with TB support. However, it can be that a position is draw due to the 50 move
     // rule if it has been reached on the board with a non-optimal 50 move counter
@@ -2318,7 +2329,7 @@ void syzygy_extend_pv(const OptionsMap&         options,
     // We adjust the score to match the found PV. Note that a TB loss score can be
     // displayed if the engine did not find a drawing move yet, but eventually search
     // will figure it out (e.g. 1kq5/q2r4/5K2/8/8/8/8/7Q w - - 96 1 )
-    if (pos.is_draw(0))
+    if (rule50 ? pos.is_draw(0) : pos.is_repetition(0))
         v = VALUE_DRAW;
 
     // Inform if we couldn't get a full extension in time
