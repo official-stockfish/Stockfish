@@ -19,6 +19,7 @@
 #include "movepick.h"
 
 #include <algorithm>  // IWYU pragma: keep
+#include <array>
 #include <cassert>
 #include <cstring>  // IWYU pragma: keep
 #include <limits>
@@ -50,6 +51,15 @@ enum Stages : i8 {
 };
 
 namespace {
+
+// Fold the move-ordering weights into the lookup tables at compile time.
+template<int Scale>
+constexpr auto ScaledPieceValue = [] {
+    std::array<int, PIECE_NB> values{};
+    for (int i = 0; i < PIECE_NB; ++i)
+        values[i] = Scale * PieceValue[i];
+    return values;
+}();
 
 #ifdef USE_AVX512
 // Sorts up to 16 moves.
@@ -491,8 +501,8 @@ ExtMove* MovePicker::generate_and_score() {
         const Piece     capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
-            m.value =
-              capture_entry(*captureHistory, pos, move, threats) + 7 * PieceValue[capturedPiece];
+            m.value = capture_entry(*captureHistory, pos, move, threats)
+                    + ScaledPieceValue<7>[capturedPiece];
 
         else if constexpr (Type == QUIETS)
         {
@@ -509,8 +519,8 @@ ExtMove* MovePicker::generate_and_score() {
 
             // penalty for moving to a square threatened by a lesser piece
             // or bonus for escaping an attack by a lesser piece.
-            int v = 20 * (bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to));
-            value += PieceValue[pt] * v;
+            const int delta = bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to);
+            value += ScaledPieceValue<20>[pt] * delta;
 
             if (lph)
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
