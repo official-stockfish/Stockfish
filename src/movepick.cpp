@@ -23,6 +23,10 @@
 #include <cstring>  // IWYU pragma: keep
 #include <limits>
 
+#if defined(USE_AVX2)
+    #include <immintrin.h>
+#endif
+
 #include "bitboard.h"
 #include "misc.h"
 #include "position.h"
@@ -272,16 +276,25 @@ struct MoveSorter {
 
         for (int i = 0; i < n; ++i)
         {
-            const int v     = values[i];
-            Vec       above = {};
+            const int v    = values[i];
+            int       rank = 0;
 
             assert(v > std::numeric_limits<int>::min());
+    #ifdef USE_AVX2
+            // Count one sign bit per comparison, including earlier moves tied with v.
+            for (int k = 0; k < CHUNKS; ++k)
+            {
+                const Vec above = vals[k] > v + Vec(index[k] < i);
+                rank += popcount(_mm256_movemask_ps(reinterpret_cast<__m256>(above)));
+            }
+    #else
+            Vec above = {};
             for (int k = 0; k < CHUNKS; ++k)
                 above -= Vec(vals[k] > v + Vec(index[k] < i));
 
-            int rank = 0;
             for (int l = 0; l < LANES; ++l)
                 rank += above[l];
+    #endif
 
             dst[rank] = moves[i];
         }
