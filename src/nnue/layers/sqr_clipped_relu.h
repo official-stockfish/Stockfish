@@ -119,12 +119,11 @@ class SqrClippedReLU {
             const __m256i sqrPacked = _mm256_packs_epi16(sqr0, sqr1);
             _mm256_store_si256(&sqrOut[i], sqrPacked);
 
-            const __m256i clip0 =
-              _mm256_srli_epi16(_mm256_max_epi16(words0, zero), WeightScaleBitsLocal);
-            const __m256i clip1 =
-              _mm256_srli_epi16(_mm256_max_epi16(words1, zero), WeightScaleBitsLocal);
+            // Preserve the sign through the shift and pack so one byte max clips both vectors.
+            const __m256i clip0      = _mm256_srai_epi16(words0, WeightScaleBitsLocal);
+            const __m256i clip1      = _mm256_srai_epi16(words1, WeightScaleBitsLocal);
             const __m256i clipPacked = _mm256_packs_epi16(clip0, clip1);
-            _mm256_store_si256(&clipOut[i], clipPacked);
+            _mm256_store_si256(&clipOut[i], _mm256_max_epi8(clipPacked, zero));
         }
     #else
         #error "propagate_pair() requires AVX2 or AVX512"
