@@ -63,13 +63,14 @@ struct TTEntry {
 
     // Extract data from the TT entry. We have to convert TT internal bitfields
     // to external types.
-    TTData read() const {
+    TTData read(u8 storedDepth) const {
+        const u8 flags = genBound8;
         return TTData{Move(move16),
                       Value(value16),
                       Value(eval16),
-                      Depth(DEPTH_NONE + depth8),
-                      Bound((genBound8 & BOUND_MASK) >> BOUND_SHIFT),
-                      bool(genBound8 & PV_MASK)};
+                      Depth(DEPTH_NONE + storedDepth),
+                      Bound((flags & BOUND_MASK) >> BOUND_SHIFT),
+                      bool(flags & PV_MASK)};
     }
 
     // Check if the TT entry is occupied
@@ -284,8 +285,8 @@ std::tuple<bool, TTData, TTWriter> TranspositionTable::probe(const Key key) cons
         const int i = (int(lsb(matches)) >> 4) - 1;
         // This gap is the main place for read races.
         // After `read()` completes, that copy is final, but may be self-inconsistent.
-        if (tte[i].is_occupied())
-            return {true, tte[i].read(), TTWriter(cluster, i)};
+        if (const u8 depth = tte[i].depth8)
+            return {true, tte[i].read(depth), TTWriter(cluster, i)};
 
         return {false, TTData{Move::none(), VALUE_NONE, VALUE_NONE, DEPTH_NONE, BOUND_NONE, false},
                 TTWriter(cluster, i)};
