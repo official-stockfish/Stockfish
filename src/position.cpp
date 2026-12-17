@@ -1349,8 +1349,6 @@ constexpr auto IncomingInclusions = [] {
     return lut;
 }();
 
-}
-
 static u64 non_zero(__m512i v) { return _mm512_test_epi8_mask(v, v); }
 static u64 non_king(__m512i v) {
     return non_zero(_mm512_and_si512(v, _mm512_set1_epi8(~Geometry::PBIT_KING)));
@@ -1360,6 +1358,52 @@ static u64 ray_flip(u64 br) { return (br << 32) | (br >> 32); }
 static u64 ray_fill(u64 br) {
     br = (br + 0x7E7E7E7E7E7E7E7EULL) & 0x8080808080808080ULL;
     return br - (br >> 7);
+}
+
+inline std::tuple<__m512i, u64> rayspace_permutation_for(Square s) {
+    const auto squares = _mm512_loadu_epi8(Permuations[s].data());
+    return {squares, _mm512_cmpneq_epi8_mask(squares, _mm512_set1_epi8(SQ_NONE))};
+}
+
+inline __m512i permute_board(__m512i squares, __m512i board) {
+    return _mm512_permutexvar_epi8(squares, board);
+}
+
+inline __m512i permute_board(__m512i squares, const std::array<Piece, SQUARE_NB>& board) {
+    return permute_board(squares, _mm512_loadu_epi8(board.data()));
+}
+
+inline u64 exclusion_mask(__m512i squares, Square s) {
+    return _mm512_cmpneq_epi8_mask(squares, _mm512_set1_epi8(s));
+}
+
+inline __m512i convert_pieces_to_pbit(u64 valid, __m512i pieces) {
+    return _mm512_maskz_shuffle_epi8(
+      valid, _mm512_broadcast_i32x4(_mm_loadu_epi8(PieceToPieceBit.data())), pieces);
+}
+
+inline u64 find_closest(__m512i pbit) {
+    const u64 occupied = non_zero(pbit);
+    const u64 o        = occupied | 0x8181818181818181ULL;
+    return (o ^ (o - 0x0303030303030303ULL)) & occupied;
+}
+
+inline u64 outgoing_threats(Piece pc, __m512i pbit, u64 closest) {
+    return OutgoingThreatsMask[pc]
+         & non_zero(_mm512_and_si512(pbit, _mm512_set1_epi8(OutgoingInclusions[pc]))) & closest;
+}
+
+inline u64 incoming_threats(Piece pc, __m512i pbit, u64 closest) {
+    return non_zero(
+             _mm512_and_si512(_mm512_and_si512(pbit, _mm512_loadu_epi8(IncomingThreatsMask.data())),
+                              _mm512_set1_epi8(IncomingInclusions[pc])))
+         & closest;
+}
+
+inline u64 find_sliders(__m512i pbit, u64 closest) {
+    return non_zero(_mm512_and_si512(pbit, _mm512_loadu_epi8(SliderMask.data()))) & closest;
+}
+
 }
 
 template<bool PutPiece, bool Incoming>
@@ -1432,30 +1476,17 @@ void Position::update_piece_threats(Piece               pc,
                                     DirtyThreats* const dts,
                                     // Silence spurious warning on GCC 10
                                     [[maybe_unused]] NoRaysContaining noRaysContaining) const {
+    using namespace Geometry;
 
-    const auto squares = _mm512_loadu_epi8(Geometry::Permuations[s].data());
-    const auto pieces  = _mm512_permutexvar_epi8(squares, _mm512_loadu_epi8(board.data()));
-    const auto pbit    = _mm512_maskz_shuffle_epi8(
-      _mm512_cmpneq_epi8_mask(squares, _mm512_set1_epi8(SQ_NONE)),
-      _mm512_broadcast_i32x4(_mm_loadu_epi8(Geometry::PieceToPieceBit.data())), pieces);
-
-    const u64 closest = [&] {
-        const u64 occupied = non_zero(pbit);
-        const u64 o        = occupied | 0x8181818181818181ULL;
-        return (o ^ (o - 0x0303030303030303ULL)) & occupied;
-    }();
+    const auto [squares, valid] = rayspace_permutation_for(s);
+    const auto pieces           = permute_board(squares, board);
+    const auto pbit             = convert_pieces_to_pbit(valid, pieces);
+    const u64  closest          = find_closest(pbit);
 
     if (type_of(pc) != KING)
     {
-        const u64 outgoing =
-          Geometry::OutgoingThreatsMask[pc]
-          & non_zero(_mm512_and_si512(pbit, _mm512_set1_epi8(Geometry::OutgoingInclusions[pc])))
-          & closest;
-        const u64 incoming =
-          non_zero(_mm512_and_si512(
-            _mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::IncomingThreatsMask.data())),
-            _mm512_set1_epi8(Geometry::IncomingInclusions[pc])))
-          & closest;
+        const u64 outgoing = outgoing_threats(pc, pbit, closest);
+        const u64 incoming = incoming_threats(pc, pbit, closest);
 
         write_multiple_dirties<PutPiece, false>(squares, pieces, outgoing, pc, s, dts);
         write_multiple_dirties<PutPiece, true>(squares, pieces, incoming, pc, s, dts);
@@ -1467,21 +1498,66 @@ void Position::update_piece_threats(Piece               pc,
             if constexpr (std::is_same_v<NoRaysContaining, std::nullptr_t>)
                 return closest;
             else
-            {
-                return closest
-                     & _mm512_cmpneq_epi8_mask(squares, _mm512_set1_epi8(noRaysContaining));
-            }
+                return closest & exclusion_mask(squares, noRaysContaining);
         }();
 
-        const u64 victims = ray_flip(closest2 & non_king(pbit) & 0xFEFEFEFEFEFEFEFE);
-        const u64 sliders =
-          non_zero(_mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::SliderMask.data())))
-          & closest2;
+        const u64 victims     = ray_flip(closest2 & non_king(pbit) & 0xFEFEFEFEFEFEFEFE);
+        const u64 sliders     = find_sliders(pbit, closest2);
         const u64 discoveries = ray_fill(victims) & ray_fill(sliders);
 
         write_slider_dirties<PutPiece>(squares, pieces, sliders & discoveries,
                                        victims & discoveries, dts);
     }
+}
+
+void Position::update_piece_threats_on_move(Piece               pc,
+                                            Square              from,
+                                            Square              to,
+                                            DirtyThreats* const dts) {
+    using namespace Geometry;
+
+    __m512i    mb        = _mm512_loadu_si512(board.data());
+    const auto src_board = mb;
+
+    mb = _mm512_mask_blend_epi8(square_bb(from), mb, _mm512_set1_epi8(NO_PIECE));
+    mb = _mm512_mask_blend_epi8(square_bb(to), mb, _mm512_set1_epi8(pc));
+    _mm512_storeu_si512(board.data(), mb);
+    const auto dst_board = mb;
+
+    const auto [src_squares, src_valid] = rayspace_permutation_for(from);
+    const auto [dst_squares, dst_valid] = rayspace_permutation_for(to);
+    const auto src_pieces               = permute_board(src_squares, src_board);
+    const auto dst_pieces               = permute_board(dst_squares, dst_board);
+    const auto src_pbit                 = convert_pieces_to_pbit(src_valid, src_pieces);
+    const auto dst_pbit                 = convert_pieces_to_pbit(dst_valid, dst_pieces);
+    const u64  src_closest              = find_closest(src_pbit);
+    const u64  dst_closest              = find_closest(dst_pbit);
+    const u64  src_closest2             = src_closest & exclusion_mask(src_squares, to);
+    const u64  dst_closest2             = dst_closest & exclusion_mask(dst_squares, from);
+    const u64  src_victims     = ray_flip(src_closest2 & non_king(src_pbit) & 0xFEFEFEFEFEFEFEFE);
+    const u64  dst_victims     = ray_flip(dst_closest2 & non_king(dst_pbit) & 0xFEFEFEFEFEFEFEFE);
+    const u64  src_sliders     = find_sliders(src_pbit, src_closest2);
+    const u64  dst_sliders     = find_sliders(dst_pbit, dst_closest2);
+    const u64  src_discoveries = ray_fill(src_victims) & ray_fill(src_sliders);
+    const u64  dst_discoveries = ray_fill(dst_victims) & ray_fill(dst_sliders);
+
+    if (type_of(pc) != KING)
+    {
+        const u64 src_outgoing = outgoing_threats(pc, src_pbit, src_closest);
+        const u64 dst_outgoing = outgoing_threats(pc, dst_pbit, dst_closest);
+        const u64 src_incoming = incoming_threats(pc, src_pbit, src_closest);
+        const u64 dst_incoming = incoming_threats(pc, dst_pbit, dst_closest);
+
+        write_multiple_dirties<false, false>(src_squares, src_pieces, src_outgoing, pc, from, dts);
+        write_multiple_dirties<false, true>(src_squares, src_pieces, src_incoming, pc, from, dts);
+        write_multiple_dirties<true, false>(dst_squares, dst_pieces, dst_outgoing, pc, to, dts);
+        write_multiple_dirties<true, true>(dst_squares, dst_pieces, dst_incoming, pc, to, dts);
+    }
+
+    write_slider_dirties<false>(src_squares, src_pieces, src_sliders & src_discoveries,
+                                src_victims & src_discoveries, dts);
+    write_slider_dirties<true>(dst_squares, dst_pieces, dst_sliders & dst_discoveries,
+                               dst_victims & dst_discoveries, dts);
 }
 
 #else
@@ -1547,7 +1623,7 @@ void Position::update_piece_threats(Piece               pc,
     if (pt == KING)
     {
         if constexpr (ComputeRay)
-            process_sliders(false);
+            process_find_sliders(false);
         return;
     }
 
@@ -1576,7 +1652,7 @@ void Position::update_piece_threats(Piece               pc,
     }
 
     if constexpr (ComputeRay)
-        process_sliders(true);
+        process_find_sliders(true);
     else
         incomingThreats |= pt == QUEEN ? sliders & pieces(QUEEN) : sliders;
 
