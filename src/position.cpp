@@ -1311,6 +1311,10 @@ constexpr auto SliderMask = [] {
 }
 
 static u64 non_zero(__m512i v) { return _mm512_test_epi8_mask(v, v); }
+static u64 non_king(__m512i v) {
+    return non_zero(_mm512_and_si512(v, _mm512_set1_epi8(~Geometry::PBIT_KING)));
+}
+
 static u64 ray_flip(u64 br) { return (br << 32) | (br >> 32); }
 static u64 ray_fill(u64 br) {
     br = (br + 0x7E7E7E7E7E7E7E7EULL) & 0x8080808080808080ULL;
@@ -1357,9 +1361,6 @@ void write_slider_dirties(
 
     const int dt_count = popcount(victims);
     assert(popcount(victims) == popcount(sliders) && dt_count <= 8);
-
-    if (dt_count == 0)
-        return;
 
     const auto compress = [](u64 m, __m512i v) {
         return _mm256_cvtepu8_epi32(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(m, v)));
@@ -1426,7 +1427,7 @@ void Position::update_piece_threats(Piece               pc,
             }
         }();
 
-        const u64 victims = ray_flip(closest2 & 0xFEFEFEFEFEFEFEFE);
+        const u64 victims = ray_flip(closest2 & non_king(pbit) & 0xFEFEFEFEFEFEFEFE);
         const u64 sliders =
           non_zero(_mm512_and_si512(pbit, _mm512_loadu_epi8(Geometry::SliderMask.data())))
           & closest2;
