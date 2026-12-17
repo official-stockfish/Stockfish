@@ -587,13 +587,24 @@ sf_always_inline Tile apply_combined_features(IndexType                         
                                               const PsqAdded&                    psqAdded,
                                               const ThreatFeatureSet::IndexList& thrAdded,
                                               const FeatureTransformer&          ft,
-                                              const WeightType*                  psqBase) {
+                                              [[maybe_unused]] const WeightType* psqBase) {
+#if defined(USE_AVX2) && !defined(USE_PAIRED_WIDENING_ADD)
+    // Keep the fixed piece-square updates together before the two variable-length loops.
+    for (const auto* row : psqRemoved)
+        acc = apply_feature_single<-1>(j, acc, row + j);
+    for (const auto* row : psqAdded)
+        acc = apply_feature_single<+1>(j, acc, row + j);
+
+    acc = apply_threat_features<-1>(j, acc, thrRemoved, ft);
+    return apply_threat_features<+1>(j, acc, thrAdded, ft);
+#else
     const i8 *oddRemoved, *oddAdded;
     acc = apply_features_but_odd<-1>(j, acc, psqRemoved, thrRemoved.begin(), thrRemoved.ssize(), ft,
                                      psqBase, oddRemoved);
     acc = apply_features_but_odd<+1>(j, acc, psqAdded, thrAdded.begin(), thrAdded.ssize(), ft,
                                      psqBase, oddAdded);
     return apply_odd_features(j, acc, oddRemoved, oddAdded);
+#endif
 }
 
 template<int RemovedCount, int AddedCount>
