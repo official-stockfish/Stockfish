@@ -798,26 +798,17 @@ Value Search::Worker::search(
 
     PVMoves pv;
 
-    Key   posKey;
-    Move  move, excludedMove, bestMove;
+    Move  move, bestMove;
     Depth extension, newDepth;
     Value bestValue, value, eval, maxValue, probCutBeta;
-    bool  givesCheck, improving, priorCapture, opponentWorsening;
-    bool  capture, ttCapture;
-    int   priorReduction, staticEvalDiff;
-    Piece movedPiece;
+    bool  improving, opponentWorsening;
 
     SearchedList capturesSearched;
     SearchedList quietsSearched;
 
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers();
-    priorCapture  = pos.captured_piece();
-    Color us      = pos.side_to_move();
     ss->moveCount = 0;
-    bestValue     = -VALUE_INFINITE;
-    maxValue      = VALUE_INFINITE;
-
     ss->followPV =
       rootNode
       || ((ss - 1)->followPV && static_cast<usize>(ss->ply - 1) < lastIterationIdxPV.size()
@@ -851,28 +842,34 @@ Value Search::Worker::search(
 
     assert(0 <= ss->ply && ss->ply < MAX_PLY);
 
-    Square prevSq       = (ss - 1)->currentMove.is_ok() ? (ss - 1)->currentMove.to_sq() : SQ_NONE;
-    bestMove            = Move::none();
-    priorReduction      = (ss - 1)->reduction;
+    const Color us             = pos.side_to_move();
+    const bool  priorCapture   = pos.captured_piece();
+    const Move  excludedMove   = ss->excludedMove;
+    const int   priorReduction = (ss - 1)->reduction;
+
+    const Square prevSq = (ss - 1)->currentMove.is_ok() ? (ss - 1)->currentMove.to_sq() : SQ_NONE;
     (ss - 1)->reduction = 0;
     ss->statScore       = 0;
     (ss + 2)->cutoffCnt = 0;
     (ss + 1)->priorNMPFailHigh = 0;
 
+    bestValue = -VALUE_INFINITE;
+    maxValue  = VALUE_INFINITE;
+    bestMove  = Move::none();
+
     const auto correctionValue = correction_value(*this, pos, ss);
 
     // Step 4. Transposition table lookup
-    excludedMove                   = ss->excludedMove;
-    posKey                         = pos.key();
+    const Key posKey               = pos.key();
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
 
-    ss->ttHit    = ttHit;
-    ttData.move  = rootNode ? rootMoves[pvIdx].pv[0] : ttData.move;
-    ttData.value = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
-    ss->ttPv     = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
-    ttCapture    = ttData.move && pos.capture_stage(ttData.move);
+    ss->ttHit            = ttHit;
+    ttData.move          = rootNode ? rootMoves[pvIdx].pv[0] : ttData.move;
+    ttData.value         = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
+    ss->ttPv             = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
+    const bool ttCapture = ttData.move && pos.capture_stage(ttData.move);
 
     // Step 5. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
@@ -912,11 +909,11 @@ Value Search::Worker::search(
     // false otherwise. The improving flag is used in various pruning heuristics.
     // Similarly, opponentWorsening is true if our static evaluation is better
     // for us than at the last ply.
-    staticEvalDiff    = is_valid((ss - 1)->staticEval) && is_valid(ss->staticEval)
-                        ? (ss - 1)->staticEval + ss->staticEval
-                        : 0;
-    improving         = ss->staticEval > (ss - 2)->staticEval;
-    opponentWorsening = staticEvalDiff > 0;
+    const int staticEvalDiff = is_valid((ss - 1)->staticEval) && is_valid(ss->staticEval)
+                               ? (ss - 1)->staticEval + ss->staticEval
+                               : 0;
+    improving                = ss->staticEval > (ss - 2)->staticEval;
+    opponentWorsening        = staticEvalDiff > 0;
 
     // Hindsight adjustment of reductions based on static evaluation difference
     if (priorReduction >= 3 && !opponentWorsening)
@@ -1144,10 +1141,9 @@ Value Search::Worker::search(
             if (move == excludedMove)
                 continue;
 
-            capture = pos.capture_stage(move);
-            assert(capture);
+            assert(pos.capture_stage(move));
 
-            do_move(pos, move, pos.gives_check(move), capture, *ss);
+            do_move(pos, move, pos.gives_check(move), true, *ss);
             // Perform a preliminary qsearch to verify that the move holds
             value = -qsearch<NonPV>(pos, ss + 1, -probCutBeta, -probCutBeta + 1);
 
@@ -1213,10 +1209,10 @@ moves_loop:  // When in check, search starts here
         if (PvNode)
             (ss + 1)->pv = nullptr;
 
-        extension  = 0;
-        capture    = pos.capture_stage(move);
-        movedPiece = pos.moved_piece(move);
-        givesCheck = pos.gives_check(move);
+        extension              = 0;
+        const bool  capture    = pos.capture_stage(move);
+        const bool  givesCheck = pos.gives_check(move);
+        const Piece movedPiece = pos.moved_piece(move);
 
         // Calculate new depth for this move
         newDepth = depth - 1;
@@ -1743,10 +1739,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     PVMoves pv;
 
-    Key   posKey;
     Move  move, bestMove;
     Value bestValue, value, futilityBase;
-    bool  givesCheck, capture;
     int   moveCount;
 
     // Step 1. Initialize node
@@ -1771,7 +1765,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     assert(0 <= ss->ply && ss->ply < MAX_PLY);
 
     // Step 3. Transposition table lookup
-    posKey                         = pos.key();
+    const Key posKey               = pos.key();
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
@@ -1849,8 +1843,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     {
         assert(move.is_ok());
 
-        givesCheck = pos.gives_check(move);
-        capture    = pos.capture_stage(move);
+        const bool givesCheck = pos.gives_check(move);
+        const bool capture    = pos.capture_stage(move);
 
         moveCount++;
 
