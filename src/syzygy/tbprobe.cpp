@@ -1921,7 +1921,7 @@ bool Tablebases::root_probe_wdl(Position& pos, Search::RootMoves& rootMoves, boo
     {
         pos.do_move(m.pv[0]);
 
-        if (pos.is_draw(1))
+        if ((rule50 && pos.is_draw(1)) || pos.is_repetition(1))
             wdl = WDLDraw;
         else
             wdl = -probe_wdl(pos, &result);
@@ -1985,6 +1985,8 @@ Config Tablebases::rank_root_moves(const OptionsMap&            options,
 
     if (config.rootInTB)
     {
+        config.dtzRanked = dtz_available;
+
         // Sort moves according to TB rank
         std::stable_sort(
           rootMoves.begin(), rootMoves.end(),
