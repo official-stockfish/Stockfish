@@ -49,8 +49,9 @@ class MovePicker {
                const CapturePieceToHistory*,
                const PieceToHistory**,
                const SharedHistories*,
-               int);
-    MovePicker(const Position&, Move, int, const CapturePieceToHistory*);
+               int,
+               Move excludedMove = Move::none());
+    MovePicker(const Position&, Move, int, const CapturePieceToHistory*, Move);
     Move next_move();
     void skip_quiet_moves();
 
@@ -64,7 +65,7 @@ class MovePicker {
     const CapturePieceToHistory* captureHistory;
     const PieceToHistory**       continuationHistory;
     const SharedHistories*       sharedHistory;
-    Move                         ttMove;
+    Move                         ttOrExcludedMove;
     ExtMove *                    cur, *endCur, *endBadCaptures, *endBadMoves;
     Stages                       stage;
     Stages                       first_stage;

@@ -419,34 +419,35 @@ MovePicker::MovePicker(const Position&              p,
                        const CapturePieceToHistory* cph,
                        const PieceToHistory**       ch,
                        const SharedHistories*       sh,
-                       int                          pl) :
+                       int                          pl,
+                       Move                         excluded) :
     pos(p),
     mainHistory(mh),
     lowPlyHistory(lph),
     captureHistory(cph),
     continuationHistory(ch),
     sharedHistory(sh),
-    ttMove(ttm),
     depth(d),
     ply(pl) {
 
     first_stage = pos.checkers() ? EVASION : depth > 0 ? GOOD_CAPTURE : QSEARCH;
 
-    stage = ttm && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
+    stage = ttm && !excluded && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
+    ttOrExcludedMove = excluded ? excluded : ttm;
 }
 
 // MovePicker constructor for ProbCut: we generate captures with Static Exchange
 // Evaluation (SEE) greater than or equal to the given threshold.
-MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceToHistory* cph) :
+MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceToHistory* cph, Move excluded) :
     pos(p),
     captureHistory(cph),
-    ttMove(ttm),
     threshold(th) {
 
     assert(!pos.checkers());
 
     first_stage = PROBCUT;
-    stage       = ttm && pos.capture_stage(ttm) && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
+    stage = ttm && !excluded && pos.capture_stage(ttm) && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
+    ttOrExcludedMove = excluded ? excluded : ttm;
 }
 
 // Assigns a numerical value to each move in a list, used for sorting.
@@ -488,7 +489,7 @@ ExtMove* MovePicker::generate_and_score() {
     ExtMove* it = cur;
     for (const Move move : ml)
     {
-        if (move == ttMove)
+        if (move == ttOrExcludedMove)
             continue;
 
         ExtMove& m = *it++;
@@ -551,7 +552,7 @@ dispatch:
 
     case TT :
         stage = INIT_FIRST_STAGE;
-        return ttMove;
+        return ttOrExcludedMove;
 
     case INIT_FIRST_STAGE :
         cur = endBadMoves = moves;
