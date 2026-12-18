@@ -533,12 +533,17 @@ class SharedMemory {
 
             if (creator)
             {
-                // Creator is responsible for initialization
-                *mapped_mem = initial_value;
-
 #if defined(__linux__)
+                // Collapse before writing, to avoid faulting in and then copying every small page.
+                // Empty memory cannot be collapsed, so touch each huge page first.
+                for (usize i = 0; i < sizeof(T); i += 2 * 1024 * 1024)
+                    reinterpret_cast<char*>(mapped_mem)[i] = 0;
+
                 (void) madvise(mapped_mem, sizeof(T), MADV_COLLAPSE);
 #endif
+
+                // Creator is responsible for initialization
+                *mapped_mem = initial_value;
             }
 
             mapped_ptr_ = data_ptr_ = mapped_mem;
