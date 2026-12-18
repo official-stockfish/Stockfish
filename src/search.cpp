@@ -508,7 +508,7 @@ bool Search::Worker::iterative_deepening() {
                 if (tbConfig.rootInTB)
                 {
                     RootMove& searched = rootMoves[pvIdx];
-                    if (!searched.is_inexact())
+                    if (!threads.stop && !searched.is_inexact())
                     {
                         assert(!((searched.tbRank >= 0 && is_mated(searched.score))
                                  || (searched.tbRank <= 0 && is_mate(searched.score))));

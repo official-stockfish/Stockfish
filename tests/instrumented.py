@@ -604,6 +604,15 @@ class TestSyzygy(metaclass=OrderedClassMembers):
         self.stockfish.send_command("go depth 1")
         self.stockfish.expect("bestmove *")
 
+    # A node limit stops the iteration before the move searched has a score
+    def test_syzygy_multipv_go_nodes(self):
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("setoption name MultiPV value 4")
+        self.stockfish.send_command("position fen 2k5/8/8/8/8/8/1PK5/8 w - - 0 1")
+        self.stockfish.send_command("go nodes 100")
+        self.stockfish.expect("bestmove *")
+        self.stockfish.send_command("setoption name MultiPV value 1")
+
     # The StateInfo ring buffer keeps MAX_HIST (512) states. With a longer history of
     # reversible plies the repetition scan used to wrap around and read the state it
     # was filling in, which left a stale "repeated" flag on every state past ply 512.
