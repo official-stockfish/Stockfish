@@ -936,6 +936,12 @@ class TestInvalidOptions(metaclass=OrderedClassMembers):
         self.stockfish.send_command("isready")
         self.stockfish.equals("readyok")
 
+    def test_numa_nonexistent_cpu(self):
+        self.stockfish.send_command("setoption name NumaPolicy value 999999")
+        self.stockfish.expect("*NumaPolicy: invalid value '999999', keeping previous config.*")
+        self.stockfish.send_command("isready")
+        self.stockfish.equals("readyok")
+
 
 class TestBenchFile(metaclass=OrderedClassMembers):
     def beforeEach(self):
