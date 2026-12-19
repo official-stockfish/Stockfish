@@ -32,13 +32,16 @@
 #include <string_view>
 
 #include "bitboard.h"
-#include "geometry.h"
 #include "history.h"
 #include "misc.h"
 #include "movegen.h"
 #include "syzygy/tbprobe.h"
 #include "uci.h"
 #include "zobrist.h"
+
+#ifdef USE_AVX512ICL
+    #include "geometry.h"
+#endif
 
 using std::string;
 
