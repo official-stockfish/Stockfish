@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cassert>
+#include <cstddef>
 #include <iosfwd>
 #include <new>
 #include <optional>
@@ -183,12 +184,11 @@ class Position {
     void compute_threats() const;
 
     // Other helpers
-    template<bool ComputeRay = true>
+    template<bool PutPiece, bool ComputeRay = true, class NoRaysContaining = std::nullptr_t>
     void update_piece_threats(Piece               pc,
-                              bool                putPiece,
                               Square              s,
                               DirtyThreats* const dts,
-                              Bitboard            noRaysContaining = -1ULL) const;
+                              NoRaysContaining    noRaysContaining = nullptr) const;
     void move_piece(Square from, Square to, DirtyThreats* const dts = nullptr);
     template<bool Do>
     void do_castling(Color               us,
@@ -382,14 +382,14 @@ inline void Position::put_piece(Piece pc, Square s, DirtyThreats* const dts) {
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
 
     if (dts)
-        update_piece_threats(pc, true, s, dts);
+        update_piece_threats<true>(pc, s, dts);
 }
 
 inline void Position::remove_piece(Square s, DirtyThreats* const dts) {
     Piece pc = board[s];
 
     if (dts)
-        update_piece_threats(pc, false, s, dts);
+        update_piece_threats<false>(pc, s, dts);
 
     byTypeBB[ALL_PIECES] ^= s;
     byTypeBB[type_of(pc)] ^= s;
@@ -399,12 +399,32 @@ inline void Position::remove_piece(Square s, DirtyThreats* const dts) {
     pieceCount[make_piece(color_of(pc), ALL_PIECES)]--;
 }
 
+#ifdef USE_AVX512ICL
+void update_piece_threats_on_move(
+  std::array<Piece, SQUARE_NB>& board, Piece pc, Square from, Square to, DirtyThreats* const dts);
+#endif
+
 inline void Position::move_piece(Square from, Square to, DirtyThreats* const dts) {
+#ifdef USE_AVX512ICL
+    if (dts)
+    {
+        Piece    pc     = board[from];
+        Bitboard fromTo = from | to;
+
+        byTypeBB[ALL_PIECES] ^= fromTo;
+        byTypeBB[type_of(pc)] ^= fromTo;
+        byColorBB[color_of(pc)] ^= fromTo;
+
+        update_piece_threats_on_move(board, pc, from, to, dts);
+        return;
+    }
+#endif
+
     Piece    pc     = board[from];
     Bitboard fromTo = from | to;
 
     if (dts)
-        update_piece_threats(pc, false, from, dts, fromTo);
+        update_piece_threats<false>(pc, from, dts, to);
 
     byTypeBB[ALL_PIECES] ^= fromTo;
     byTypeBB[type_of(pc)] ^= fromTo;
@@ -413,21 +433,46 @@ inline void Position::move_piece(Square from, Square to, DirtyThreats* const dts
     board[to]   = pc;
 
     if (dts)
-        update_piece_threats(pc, true, to, dts, fromTo);
+        update_piece_threats<true>(pc, to, dts, from);
 }
 
+#ifdef USE_AVX512ICL
+void update_piece_threats_on_mutate(
+  std::array<Piece, SQUARE_NB>& board, Piece oldPc, Piece pc, Square s, DirtyThreats* const dts);
+#endif
+
 inline void Position::swap_piece(Square s, Piece pc, DirtyThreats* const dts) {
+#ifdef USE_AVX512ICL
+    if (dts)
+    {
+        Piece old = board[s];
+
+        byTypeBB[type_of(old)] ^= s;
+        byColorBB[color_of(old)] ^= s;
+        byTypeBB[type_of(pc)] ^= s;
+        byColorBB[color_of(pc)] ^= s;
+
+        pieceCount[old]--;
+        pieceCount[make_piece(color_of(old), ALL_PIECES)]--;
+        pieceCount[pc]++;
+        pieceCount[make_piece(color_of(pc), ALL_PIECES)]++;
+
+        update_piece_threats_on_mutate(board, old, pc, s, dts);
+        return;
+    }
+#endif
+
     Piece old = board[s];
 
     remove_piece(s);
 
     if (dts)
-        update_piece_threats<false>(old, false, s, dts);
+        update_piece_threats<false, false>(old, s, dts);
 
     put_piece(pc, s);
 
     if (dts)
-        update_piece_threats<false>(pc, true, s, dts);
+        update_piece_threats<true, false>(pc, s, dts);
 }
 
 inline void Position::do_move(Move m) {
