@@ -105,8 +105,6 @@ jobs:
               echo "::error::Incomplete signing configuration: SIGNING_KEY, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD must all be set together."
               exit 1
             fi
-            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/stockfish.keystore"
-            echo "SIGNING_KEY_FILE=${{ runner.temp }}/stockfish.keystore" >> "$GITHUB_ENV"
             echo "build_type=release" >> "$GITHUB_OUTPUT"
           elif [ "$REQUIRE_SIGNING" = "true" ]; then
             echo "::error::Release signing secrets are required for this build but are not configured."
@@ -119,9 +117,6 @@ jobs:
       - name: Compile APK
         working-directory: wrapper-repo/StockfishChessEngine
         env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           BUILD_TYPE: ${{ steps.signing.outputs.build_type }}
           VERSION_NAME: ${{ inputs.version_name }}
           VERSION_CODE: ${{ inputs.version_code }}
@@ -139,21 +134,34 @@ jobs:
             ./gradlew --no-daemon assembleDebug -PversionName="$APK_VERSION_NAME" -PversionCode="$VERSION_CODE"
           fi
 
+      - name: Sign APK
+        if: steps.signing.outputs.build_type == 'release'
+        env:
+          APK_NAME: ${{ inputs.apk_name }}
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          umask 077
+          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/stockfish.keystore"
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" sign \
+            --ks "${{ runner.temp }}/stockfish.keystore" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
+            --out "./${APK_NAME}" \
+            "wrapper-repo/StockfishChessEngine/stockfishChessEngine/build/outputs/apk/release/stockfishChessEngine-release-unsigned.apk"
+
+      - name: Prepare Debug APK Artifact
+        if: steps.signing.outputs.build_type == 'debug'
+        env:
+          APK_NAME: ${{ inputs.apk_name }}
+        run: cp "wrapper-repo/StockfishChessEngine/stockfishChessEngine/build/outputs/apk/debug/stockfishChessEngine-debug.apk" "./${APK_NAME}"
+
       - name: Cleanup Keystore
         if: always()
         run: rm -f "${{ runner.temp }}/stockfish.keystore"
-
-      - name: Prepare APK Release Artifact
-        env:
-          APK_NAME: ${{ inputs.apk_name }}
-          BUILD_TYPE: ${{ steps.signing.outputs.build_type }}
-        run: |
-          if [ "$BUILD_TYPE" = "release" ]; then
-            APK_SRC="wrapper-repo/StockfishChessEngine/stockfishChessEngine/build/outputs/apk/release/stockfishChessEngine-release.apk"
-          else
-            APK_SRC="wrapper-repo/StockfishChessEngine/stockfishChessEngine/build/outputs/apk/debug/stockfishChessEngine-debug.apk"
-          fi
-          cp "$APK_SRC" "./${APK_NAME}"
 
       - name: Verify APK
         env:

@@ -194,10 +194,11 @@ jobs:
       version_code: ${{ needs.Matrix.outputs.version_code }}
       apk_name: stockfish-android-arm64-universal.apk
     secrets:
-      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      # Release-sign only after merging to master; other builds use a debug signature.
+      SIGNING_KEY: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.SIGNING_KEY || '' }}
+      KEYSTORE_PASSWORD: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.KEYSTORE_PASSWORD || '' }}
+      KEY_ALIAS: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.KEY_ALIAS || '' }}
+      KEY_PASSWORD: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.KEY_PASSWORD || '' }}
   UniversalCompilation:
     name: "Universal builds"
     needs: [Matrix, CompilerCheck, IWYU]
