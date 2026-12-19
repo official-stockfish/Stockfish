@@ -1484,7 +1484,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
    public:
     using ReplicatorFuncType = std::function<T(const T&)>;
 
-    LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx, std::unique_ptr<T>&& source) :
+    LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx, LargePagePtr<T>&& source) :
         NumaReplicatedBase(ctx) {
         prepare_replicate_from(std::move(source));
     }
@@ -1502,7 +1502,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
         return *this;
     }
 
-    LazyNumaReplicatedSystemWide& operator=(std::unique_ptr<T>&& source) {
+    LazyNumaReplicatedSystemWide& operator=(LargePagePtr<T>&& source) {
         prepare_replicate_from(std::move(source));
 
         return *this;
@@ -1536,7 +1536,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
 
     template<typename FuncT>
     void modify_and_replicate(FuncT&& f) {
-        auto source = std::make_unique<T>(*instances[0]);
+        auto source = make_unique_large_page<T>(*instances[0]);
         std::forward<FuncT>(f)(*source);
         prepare_replicate_from(std::move(source));
     }
@@ -1544,7 +1544,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     void on_numa_config_changed() override {
         // Use the first one as the source. It doesn't matter which one we use,
         // because they all must be identical, but the first one is guaranteed to exist.
-        auto source = std::make_unique<T>(*instances[0]);
+        auto source = make_unique_large_page<T>(*instances[0]);
         prepare_replicate_from(std::move(source));
     }
 
@@ -1581,7 +1581,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
         });
     }
 
-    void prepare_replicate_from(std::unique_ptr<T>&& source) {
+    void prepare_replicate_from(LargePagePtr<T>&& source) {
         instances.clear();
 
         const NumaConfig& cfg = get_numa_config();
