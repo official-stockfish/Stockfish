@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: dav1312/chessenginesupport-androidlib
-          ref: c0717bfa7babfd69549d05f18f5867a940138ac6
+          ref: 30716d653f1d85984599b78e28558ee8a811dbd4
           path: wrapper-repo
           persist-credentials: false
 
@@ -68,7 +68,7 @@ jobs:
           fi
           wrapper-repo/scripts/bundle_stockfish_source.sh android-arm64 "$SRC_ASSETS"
           test -f "$SRC_ASSETS/Copying.txt"
-          test -f "$SRC_ASSETS/Makefile"
+          test -f "$SRC_ASSETS/src/Makefile"
           test -d "$SRC_ASSETS/src"
 
       - name: Inject binary into the Android project
