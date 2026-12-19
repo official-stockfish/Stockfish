@@ -21,6 +21,7 @@
 
 #include <array>
 #include <cassert>
+#include <cstddef>
 #include <iosfwd>
 #include <new>
 #include <optional>
