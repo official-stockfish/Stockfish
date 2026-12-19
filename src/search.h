@@ -388,6 +388,10 @@ class Worker {
     Depth     rootDepth;
     bool      seekMate = false;
 
+    // BrilliantFish: when non-zero, at least this many PV lines are searched, so
+    // that every sacrifice candidate gets an exact score (see brilliant.h).
+    usize forcedMultiPV = 0;
+
     PVMoves lastIterationIdxPV;
 
     usize                     threadIdx, numaThreadIdx, numaTotal;

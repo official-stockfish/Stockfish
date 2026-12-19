@@ -104,6 +104,14 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("Skill Level", Option(20, 0, 20));
 
+    // BrilliantFish: play a "brilliant move" (a sound sacrifice) whenever one exists.
+    // See brilliant.h for exactly what that means. All values are in centipawns.
+    options.add("Brilliant Mode", Option(true));
+    options.add("Brilliant Min Sacrifice", Option(200, 100, 1500));
+    options.add("Brilliant Max Eval Loss", Option(60, 0, 500));
+    options.add("Brilliant Min Eval After", Option(-30, -500, 500));
+    options.add("Brilliant Max Eval Before", Option(700, 0, 10000));
+
     options.add("Move Overhead", Option(10, 0, 5000));
 
     options.add("nodestime", Option(0, 0, 10000));

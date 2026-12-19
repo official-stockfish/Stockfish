@@ -29,6 +29,35 @@
 
 </div>
 
+## BrilliantFish
+
+This fork of Stockfish plays a **brilliant move** whenever it can find one. A brilliant move
+here is a sound sacrifice. Concretely, a move is played as brilliant when, by Stockfish's own search:
+
+- it really gives up material: at least `Brilliant Min Sacrifice` centipawns are still lost
+  at the end of the principal variation (default 200, i.e. a piece for a pawn);
+- it is not losing: its eval is at least `Brilliant Min Eval After` (default -30);
+- it is nearly as good as the best move: within `Brilliant Max Eval Loss` (default 60);
+- the position was not already completely winning: the best eval is below
+  `Brilliant Max Eval Before` (default 700), since nothing is brilliant when everything wins.
+
+If several moves qualify, the best-scoring one is played; if none do, it plays the normal
+Stockfish move. Set `Brilliant Mode` to false to get plain Stockfish back.
+
+How it works: before searching, legal moves that statically sacrifice material are collected
+(`src/brilliant.cpp`). If there are any, every root move is searched as its own MultiPV line so
+each candidate gets a real score, then the candidates are filtered as above. **Trade-off:** in
+positions that contain sacrificial candidates the search is shallower than normal Stockfish,
+because it analyses every root move. Positions without candidates are searched exactly as in
+Stockfish. Brilliancy is not applied to infinite, ponder, `nodes`, `mate` or `searchmoves`
+searches, at tablebase roots, in limited-strength mode, or when the search ended before depth 8.
+
+Options (all in centipawns): `Brilliant Mode`, `Brilliant Min Sacrifice`,
+`Brilliant Max Eval Loss`, `Brilliant Min Eval After`, `Brilliant Max Eval Before`.
+
+Tests that do not need an NNUE network: `sh tests/brilliant/run.sh`.
+
+
 ## Overview
 
 [Stockfish][website-link] is a **free and strong UCI chess engine** derived from

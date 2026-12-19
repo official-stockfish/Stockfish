@@ -34,6 +34,7 @@
 #include <utility>
 
 #include "bitboard.h"
+#include "brilliant.h"
 #include "evaluate.h"
 #include "history.h"
 #include "misc.h"
@@ -295,6 +296,28 @@ void Search::Worker::start_searching() {
         return;
     }
 
+    // BrilliantFish: look for sound sacrifices ("brilliant moves"). If the root
+    // position has statically sacrificial moves, every root move is searched as
+    // a PV line (forcedMultiPV) so they can be judged once the search is over.
+    // Searches whose result must not be altered (infinite, ponder, nodes, mate,
+    // searchmoves, tablebase roots, limited strength) are left untouched.
+    const Brilliant::Params brilliantParams{int(options["Brilliant Min Sacrifice"]),
+                                            int(options["Brilliant Max Eval Loss"]),
+                                            int(options["Brilliant Min Eval After"]),
+                                            int(options["Brilliant Max Eval Before"])};
+    std::vector<Move>       brilliantCandidates;
+
+    if (int(options["Brilliant Mode"]) && rootMoves.size() > 1 && !limits.infinite
+        && !main_manager()->ponder && !limits.nodes && !limits.mate && limits.searchmoves.empty()
+        && !tbConfig.rootInTB
+        && !Skill(options["Skill Level"], options["UCI_LimitStrength"] ? int(options["UCI_Elo"]) : 0)
+               .enabled())
+        brilliantCandidates = Brilliant::sacrifice_candidates(rootPos, brilliantParams.minSacrifice);
+
+    const usize brilliantLines = brilliantCandidates.empty() ? 0 : rootMoves.size();
+    for (auto&& th : threads)
+        th->worker->forcedMultiPV = brilliantLines;
+
     // Main thread starts non-main threads, and begins own search
     threads.start_searching();
     bool uciPvSent = iterative_deepening();
@@ -324,7 +347,39 @@ void Search::Worker::start_searching() {
     Skill   skill =
       Skill(options["Skill Level"], options["UCI_LimitStrength"] ? int(options["UCI_Elo"]) : 0);
 
-    if (!limits.depth && !skill.enabled())
+    // BrilliantFish: if one of the sacrifices passes the filters, play it. It is
+    // chosen from the main thread's lines (which cover every root move), so the
+    // usual voting between threads is skipped.
+    Move brilliantMove = Move::none();
+    int  brilliantLoss = 0, brilliantCp = 0;
+
+    // A very shallow search (for example a lightning-fast move) is too unreliable
+    // to call a move brilliant.
+    if (!brilliantCandidates.empty() && rootDepth >= 8)
+        brilliantMove = Brilliant::select(rootPos, rootMoves, brilliantCandidates, brilliantParams,
+                                          &brilliantLoss, &brilliantCp);
+
+    if (brilliantMove != Move::none())
+    {
+        const auto it = std::find(rootMoves.begin(), rootMoves.end(), brilliantMove);
+        std::rotate(rootMoves.begin(), it, it + 1);
+
+        // A line the last iteration had not reached yet falls back on its previous result
+        RootMove& chosen = rootMoves[0];
+        if (chosen.score == -VALUE_INFINITE)
+        {
+            chosen.score = chosen.uciScore = chosen.previousScore;
+            chosen.pv                      = chosen.previousPV;
+        }
+        if (chosen.averageScore == -VALUE_INFINITE)
+            chosen.averageScore = chosen.score;
+
+        uciPvSent = false;
+        sync_cout << "info string BrilliantFish: " << UCIEngine::move(brilliantMove, rootPos.is_chess960())
+                  << "!! (sacrifices ~" << brilliantLoss << " cp of material, eval "
+                  << brilliantCp << " cp)" << sync_endl;
+    }
+    else if (!limits.depth && !skill.enabled())
         bestThread = threads.get_best_thread()->worker.get();
 
     main_manager()->bestPreviousScore        = bestThread->rootMoves[0].score;
@@ -397,6 +452,11 @@ bool Search::Worker::iterative_deepening() {
     // use behind-the-scenes to retrieve a set of possible moves.
     if (skill.enabled())
         multiPV = std::max(multiPV, usize(4));
+
+    // BrilliantFish: search every root move as its own PV line, so that all
+    // sacrifice candidates have scores to be judged by (see start_searching()).
+    if (forcedMultiPV)
+        multiPV = std::max(multiPV, forcedMultiPV);
 
     multiPV = std::min(multiPV, rootMoves.size());
 
