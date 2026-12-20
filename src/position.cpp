@@ -580,13 +580,23 @@ void Position::set_extra_bitboards() const {
 
 void Position::compute_threats() const {
 
-    Bitboard occ            = pieces() ^ square<KING>(sideToMove);
-    st->threats[ALL_PIECES] = st->threats[PAWN]    = xattacks_by(PAWN, ~sideToMove, occ);
-    st->threats[ALL_PIECES] |= st->threats[KNIGHT] = xattacks_by(KNIGHT, ~sideToMove, occ);
-    st->threats[ALL_PIECES] |= st->threats[BISHOP] = xattacks_by(BISHOP, ~sideToMove, occ);
-    st->threats[ALL_PIECES] |= st->threats[ROOK]   = xattacks_by(ROOK, ~sideToMove, occ);
-    st->threats[ALL_PIECES] |= st->threats[QUEEN]  = xattacks_by(QUEEN, ~sideToMove, occ);
-    st->threats[ALL_PIECES] |= st->threats[KING]   = xattacks_by(KING, ~sideToMove, occ);
+    const Bitboard occ  = pieces() ^ pieces(sideToMove, KING);
+    const Color    them = ~sideToMove;
+
+    const Bitboard pawns   = xattacks_by(PAWN, them, occ);
+    const Bitboard knights = xattacks_by(KNIGHT, them, occ);
+    const Bitboard bishops = xattacks_by(BISHOP, them, occ);
+    const Bitboard rooks   = xattacks_by(ROOK, them, occ);
+    const Bitboard queens  = xattacks_by(QUEEN, them, occ);
+    const Bitboard king    = attacks_bb(KING, square<KING>(them));
+
+    st->threats[PAWN]       = pawns;
+    st->threats[KNIGHT]     = knights;
+    st->threats[BISHOP]     = bishops;
+    st->threats[ROOK]       = rooks;
+    st->threats[QUEEN]      = queens;
+    st->threats[KING]       = king;
+    st->threats[ALL_PIECES] = pawns | knights | bishops | rooks | queens | king;
 }
 
 

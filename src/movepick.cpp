@@ -19,9 +19,15 @@
 #include "movepick.h"
 
 #include <algorithm>  // IWYU pragma: keep
+#include <array>
 #include <cassert>
 #include <cstring>  // IWYU pragma: keep
 #include <limits>
+#include <utility>
+
+#if defined(USE_AVX2)
+    #include <immintrin.h>
+#endif
 
 #include "bitboard.h"
 #include "misc.h"
@@ -45,6 +51,15 @@ enum Stages : i8 {
 };
 
 namespace {
+
+// Fold the move-ordering weights into the lookup tables at compile time.
+template<int Scale>
+constexpr auto ScaledPieceValue = [] {
+    std::array<int, PIECE_NB> values{};
+    for (int i = 0; i < PIECE_NB; ++i)
+        values[i] = Scale * PieceValue[i];
+    return values;
+}();
 
 #ifdef USE_AVX512
 // Sorts up to 16 moves.
@@ -269,16 +284,25 @@ struct MoveSorter {
 
         for (int i = 0; i < n; ++i)
         {
-            const int v     = values[i];
-            Vec       above = {};
+            const int v    = values[i];
+            int       rank = 0;
 
             assert(v > std::numeric_limits<int>::min());
+    #ifdef USE_AVX2
+            // Count one sign bit per comparison, including earlier moves tied with v.
+            for (int k = 0; k < CHUNKS; ++k)
+            {
+                const Vec above = Vec(vals[k] > v + Vec(index[k] < i));
+                rank += popcount(_mm256_movemask_ps(reinterpret_cast<__m256>(above)));
+            }
+    #else
+            Vec above = {};
             for (int k = 0; k < CHUNKS; ++k)
                 above -= Vec(vals[k] > v + Vec(index[k] < i));
 
-            int rank = 0;
             for (int l = 0; l < LANES; ++l)
                 rank += above[l];
+    #endif
 
             dst[rank] = moves[i];
         }
@@ -308,6 +332,14 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
     if (end - begin <= 1)
         return;
 
+    // With two moves only the second can displace the first. Keep ties stable.
+    if (end - begin == 2)
+    {
+        if (begin[1].value >= limit && begin[0] < begin[1])
+            std::swap(begin[0], begin[1]);
+        return;
+    }
+
 #ifdef USE_AVX512ICL
     if (limit != std::numeric_limits<int>::min() && end - begin <= 64)
     {
@@ -334,16 +366,28 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 #elif defined(__GNUC__) && (defined(USE_SSE2) || defined(USE_NEON))
     MoveSorter sorter;
     isize      count = 0;
-    for (; p < end && count < MoveSorter::MAX_ELEMENTS; ++p)
+    // Captures and evasions all qualify, so there is no partition to maintain.
+    if (limit == std::numeric_limits<int>::min())
     {
-        const bool keep = p->value >= limit;
-
-        sorter.values[count] = p->value;
-        sorter.moves[count]  = *p;
-
-        *p = p[(begin + count - p) & -isize(keep)];
-        count += keep;
+        count = std::min<isize>(end - begin, MoveSorter::MAX_ELEMENTS);
+        for (isize i = 0; i < count; ++i)
+        {
+            sorter.values[i] = begin[i].value;
+            sorter.moves[i]  = begin[i];
+        }
+        p = begin + count;
     }
+    else
+        for (; p < end && count < MoveSorter::MAX_ELEMENTS; ++p)
+        {
+            const bool keep = p->value >= limit;
+
+            sorter.values[count] = p->value;
+            sorter.moves[count]  = *p;
+
+            *p = p[(begin + count - p) & -isize(keep)];
+            count += keep;
+        }
     sorter.write_sorted(begin, count);
     sortedEnd = begin + count;
 #endif
@@ -454,8 +498,8 @@ ExtMove* MovePicker::generate_and_score() {
         const Piece     capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
-            m.value =
-              capture_entry(*captureHistory, pos, move, threats) + 7 * PieceValue[capturedPiece];
+            m.value = capture_entry(*captureHistory, pos, move, threats)
+                    + ScaledPieceValue<7>[capturedPiece];
 
         else if constexpr (Type == QUIETS)
         {
@@ -472,8 +516,8 @@ ExtMove* MovePicker::generate_and_score() {
 
             // penalty for moving to a square threatened by a lesser piece
             // or bonus for escaping an attack by a lesser piece.
-            int v = 20 * (bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to));
-            value += PieceValue[pt] * v;
+            const int delta = bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to);
+            value += ScaledPieceValue<20>[pt] * delta;
 
             if (lph)
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
