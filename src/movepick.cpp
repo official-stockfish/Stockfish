@@ -160,26 +160,23 @@ void route_quiets(ExtMove* dst, int n, int limit) {
     const __m512i lanes = _mm512_cvtepu8_epi32(_mm512_castsi512_si128(AllSquares));
     const __m512i odd   = _mm512_slli_epi32(lanes, 1);
     const __m512i even  = _mm512_add_epi32(odd, _mm512_set1_epi32(1));
-    __mmask64     valid = _bzhi_u64(~u64(0), n);
 
     for (int i = 0; i < n; i += 16)
     {
-        const __m512i lo = _mm512_maskz_loadu_epi64(__mmask8(valid), dst + i);
+        const __m512i index = _mm512_add_epi32(lanes, _mm512_set1_epi32(i));
+        const u16     valid = _mm512_cmplt_epi32_mask(index, _mm512_set1_epi32(n));
+        const __m512i lo    = _mm512_maskz_loadu_epi64(u8(valid), dst + i);
         const __m512i hi =
-          n > i + 8 ? _mm512_maskz_loadu_epi64(__mmask8(_kshiftri_mask64(valid, 8)), dst + i + 8)
-                    : _mm512_setzero_si512();
-        moves[i / 16]   = _mm512_permutex2var_epi32(lo, odd, hi);
-        const __m512i v = _mm512_permutex2var_epi32(lo, even, hi);
-        const u16     keep =
-          _mm512_mask_cmpge_epi32_mask(__mmask16(valid), v, _mm512_set1_epi32(limit));
-        valid          = _kshiftri_mask64(valid, 16);
-        scores[i / 16] = v;
+          _mm512_maskz_loadu_epi64(u8(_kshiftri_mask16(valid, 8)), dst + std::min(i + 8, n));
+        moves[i / 16]      = _mm512_permutex2var_epi32(lo, odd, hi);
+        const __m512i v    = _mm512_permutex2var_epi32(lo, even, hi);
+        const u16     keep = _mm512_mask_cmpge_epi32_mask(valid, v, _mm512_set1_epi32(limit));
+        scores[i / 16]     = v;
         selected |= u64(keep) << i;
 
         // The maximum possible quiet move score is 624000 thus every key fits
         // in the 32-bit range (64 * 624000 + 63 ~= 40M).
-        const __m512i index = _mm512_add_epi32(lanes, _mm512_set1_epi32(i));
-        const __m512i key   = _mm512_sub_epi32(_mm512_slli_epi32(v, 6), index);
+        const __m512i key = _mm512_sub_epi32(_mm512_slli_epi32(v, 6), index);
         _mm512_storeu_si512(keys + count, _mm512_maskz_compress_epi32(keep, key));
         count += popcount(keep);
     }
