@@ -58,9 +58,6 @@ class SqrClippedReLU {
     // Read network parameters
     bool read_parameters(std::istream&) { return true; }
 
-    // Write network parameters
-    bool write_parameters(std::ostream&) const { return true; }
-
     usize get_content_hash() const {
         usize h = 0;
         hash_combine(h, get_hash_value(0));
@@ -232,11 +229,13 @@ class SqrClippedReLU {
 
         for (IndexType i = Start; i < InputDimensions; ++i)
         {
-            output[i] = static_cast<OutputType>(
+            // Clamp to keep the square within 32 bits, allowing twice as many
+            // products per vector. Larger magnitudes already saturate.
+            const i32 x = std::clamp(input[i], -32768, 32767);
+            output[i]   = static_cast<OutputType>(
               // Really should be /127 but we need to make it fast so we right-shift
               // by an extra 7 bits instead. Needs to be accounted for in the trainer.
-              std::min(127ll,
-                       ((long long) (input[i]) * input[i]) >> (2 * WeightScaleBitsLocal + 7)));
+              std::min(127, (x * x) >> (2 * WeightScaleBitsLocal + 7)));
         }
     }
 #endif

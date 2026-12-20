@@ -37,7 +37,7 @@ namespace Stockfish {
 
 constexpr int PAWN_HISTORY_BASE_SIZE   = 8192;  // has to be a power of 2
 constexpr int UINT_16_HISTORY_SIZE     = std::numeric_limits<u16>::max() + 1;
-constexpr int CORRHIST_BASE_SIZE       = UINT_16_HISTORY_SIZE;
+constexpr int CORRHIST_BASE_SIZE       = 2 * UINT_16_HISTORY_SIZE;
 constexpr int CORRECTION_HISTORY_LIMIT = 1024;
 constexpr int LOW_PLY_HISTORY_SIZE     = 5;
 
@@ -130,8 +130,17 @@ using ButterflyHistory = Stats<i16, 7183, COLOR_NB, UINT_16_HISTORY_SIZE>;
 // to improve move ordering near the root
 using LowPlyHistory = Stats<i16, 7183, LOW_PLY_HISTORY_SIZE, UINT_16_HISTORY_SIZE>;
 
-// CapturePieceToHistory is addressed by a move's [piece][to][captured piece type]
-using CapturePieceToHistory = Stats<i16, 10692, PIECE_NB, SQUARE_NB, PIECE_TYPE_NB>;
+using CaptureHistoryEntry = StatsEntry<i16, 10692>;
+
+// CapturePieceToHistory is addressed by a move's [piece][to][attacked to][captured piece type]
+using CapturePieceToHistory =
+  MultiArray<CaptureHistoryEntry, PIECE_NB, SQUARE_NB, 2, PIECE_TYPE_NB>;
+
+template<typename History>
+auto& capture_entry(History& history, const Position& pos, Move m, Bitboard threats) {
+    const Square to = m.to_sq();
+    return history[pos.moved_piece(m)][to][bool(threats & to)][type_of(pos.piece_on(to))];
+}
 
 // PieceToHistory is like ButterflyHistory but is addressed by a move's [piece][to]
 using PieceToHistory = AtomicStats<i16, 30000, PIECE_NB, SQUARE_NB>;
@@ -148,49 +157,30 @@ using PawnHistory = DynStats<AtomicStats<i16, 8192, PIECE_NB, SQUARE_NB>, PAWN_H
 // positions and their search score. It is used to improve the static evaluation
 // used by some search heuristics.
 // see https://www.chessprogramming.org/Static_Evaluation_Correction_History
-enum CorrHistType {
-    PieceTo,       // By [piece][to] move
-    Continuation,  // Combined history of move pairs
-};
-
 template<typename T, int D>
 struct CorrectionBundle {
-    StatsEntry<T, D, true> pawn;
+    StatsEntry<T, D, true> pawn[2];  // Indexed by queen exists
     StatsEntry<T, D, true> minor;
     StatsEntry<T, D, true> nonPawnWhite;
     StatsEntry<T, D, true> nonPawnBlack;
 
-    void operator=(T val) {
-        pawn         = val;
+    void fill(T val) {
+        pawn[0]      = val;
+        pawn[1]      = val;
         minor        = val;
         nonPawnWhite = val;
         nonPawnBlack = val;
     }
 };
 
-namespace Detail {
-
-template<CorrHistType>
-struct CorrHistTypedef;
-
-template<>
-struct CorrHistTypedef<PieceTo> {
-    using type = Stats<i16, CORRECTION_HISTORY_LIMIT, PIECE_NB, SQUARE_NB>;
-};
-
-template<>
-struct CorrHistTypedef<Continuation> {
-    using type = MultiArray<CorrHistTypedef<PieceTo>::type, PIECE_NB, SQUARE_NB>;
-};
-
-}
-
 using UnifiedCorrectionHistory =
-  DynStats<MultiArray<CorrectionBundle<i16, CORRECTION_HISTORY_LIMIT>, COLOR_NB>,
-           CORRHIST_BASE_SIZE>;
+  DynStats<CorrectionBundle<i16, CORRECTION_HISTORY_LIMIT>, CORRHIST_BASE_SIZE>;
 
-template<CorrHistType T>
-using CorrectionHistory = typename Detail::CorrHistTypedef<T>::type;
+// PieceToCorrectionHistory is addressed by a move's [piece][to]
+using PieceToCorrectionHistory = Stats<i16, CORRECTION_HISTORY_LIMIT, PIECE_NB, SQUARE_NB>;
+
+// ContinuationCorrectionHistory is the combined correction history of a given pair of moves
+using ContinuationCorrectionHistory = MultiArray<PieceToCorrectionHistory, PIECE_NB, SQUARE_NB>;
 
 using TTMoveHistory = StatsEntry<i16, 8192>;
 
@@ -217,10 +207,10 @@ struct SharedHistories {
     usize get_size() const { return sizeMinus1 + 1; }
 
     auto& pawn_entry(const Position& pos) {
-        return pawnHistory[pos.pawn_key() & pawnHistSizeMinus1];
+        return pawnHistory[pos.pawn_key() >> 1 & pawnHistSizeMinus1];
     }
     const auto& pawn_entry(const Position& pos) const {
-        return pawnHistory[pos.pawn_key() & pawnHistSizeMinus1];
+        return pawnHistory[pos.pawn_key() >> 1 & pawnHistSizeMinus1];
     }
 
     auto& pawn_correction_entry(const Position& pos) {

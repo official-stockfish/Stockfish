@@ -121,8 +121,8 @@ Move* generate_pawn_moves(const Position& pos, Move* moveList, Bitboard target) 
     const Bitboard pawnsOn7        = pos.pieces(Us, PAWN) & TRank7BB;
     const Bitboard pawnsNotOn7     = pos.pieces(Us, PAWN) & ~TRank7BB;
     const Bitboard pushable        = ~pinned | file_bb(ksq);
-    const Bitboard canCaptureLeft  = ~pinned | Attacks::antidiag_bb(ksq);
-    const Bitboard canCaptureRight = ~pinned | Attacks::diag_bb(ksq);
+    const Bitboard canCaptureLeft  = ~pinned | Attacks::antidiag_mask_bb(ksq);
+    const Bitboard canCaptureRight = ~pinned | Attacks::diag_mask_bb(ksq);
 
     // Single and double pawn pushes, no promotions
     if constexpr (Type != CAPTURES)
@@ -171,9 +171,7 @@ Move* generate_pawn_moves(const Position& pos, Move* moveList, Bitboard target) 
 
         const Square epSq = pos.ep_square();
 
-        if (epSq != SQ_NONE
-            // An en passant capture cannot resolve a discovered check
-            && !(Type == EVASIONS && (target & (epSq + Up))))
+        if (epSq != SQ_NONE)
         {
             assert(rank_of(epSq) == relative_rank(Us, RANK_6));
 
@@ -260,10 +258,9 @@ Move* generate(const Position& pos, Move* moveList) {
     if constexpr (Type == EVASIONS)
         target = ~pos.pieces(us);
 
-    target &= ~pos.threats_by(ALL_PIECES);
-
     Bitboard b = Attacks::attacks_bb(KING, ksq) & target;
-    moveList   = splat_moves(moveList, ksq, b);
+    if (b)
+        moveList = splat_moves(moveList, ksq, b & ~pos.threats_by(ALL_PIECES));
 
     if (Type == QUIETS && pos.can_castle(us & ANY_CASTLING))
     {

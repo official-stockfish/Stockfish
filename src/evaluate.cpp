@@ -20,8 +20,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cmath>
-#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <memory>
@@ -37,41 +35,11 @@
 
 namespace Stockfish {
 
-static int simple_eval(const Position& pos) {
-    const Color c = pos.side_to_move();
-    return PawnValue * (pos.count<PAWN>(c) - pos.count<PAWN>(~c)) + pos.non_pawn_material(c)
-         - pos.non_pawn_material(~c);
-}
+// Applies material and rule50 scaling to the raw NNUE eval
+static Value scale_evaluation(Value nnue, const Position& pos) {
+    int v = nnue;
 
-Value scale_evaluation(Value nnue, int optimism, const Position& pos);
-
-Value Eval::evaluate(const Eval::NNUE::Network&     network,
-                     const Position&                pos,
-                     Eval::NNUE::AccumulatorStack&  accumulators,
-                     Eval::NNUE::AccumulatorCaches& caches,
-                     int                            optimism) {
-
-    assert(!pos.checkers());
-    Value nnue = network.evaluate(pos, accumulators, caches);
-    return scale_evaluation(nnue, optimism, pos);
-}
-
-// Applies search-dependent scaling (optimism and rule50) to the raw NNUE eval
-Value scale_evaluation(Value nnue, int optimism, const Position& pos) {
-    Value se = simple_eval(pos);
-
-    // Normalize the raw evaluations to [-1024, 1024] to measure their correlation.
-    int se_norm   = (se * 1024) / (std::abs(se) + 1024);
-    int nnue_norm = (nnue * 1024) / (std::abs(nnue) + 1024);
-    // When NNUE and material agree (positive correlation), the position is straightforward;
-    // otherwise (negative correlation) it involves complex compensation. In a representative
-    // sample, correl averages -1 or so, i.e. it is well-centered in [-2048, 2048].
-    int correl = (se_norm * nnue_norm) / 512;
-
-    // When winning, we boost easy positions, and vice versa
-    int v = nnue + (nnue + optimism) * correl / 65536;
-
-    // Scale the combined evaluation by total material
+    // Scale the evaluation by total material
     int material = 521 * pos.count<PAWN>() + pos.non_pawn_material();
     v += i64(material) * v / 90649;
 
@@ -82,6 +50,16 @@ Value scale_evaluation(Value nnue, int optimism, const Position& pos) {
     v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 
     return v;
+}
+
+Value Eval::evaluate(const Eval::NNUE::Network&     network,
+                     const Position&                pos,
+                     Eval::NNUE::AccumulatorStack&  accumulators,
+                     Eval::NNUE::AccumulatorCaches& caches) {
+
+    assert(!pos.checkers());
+    Value nnue = network.evaluate(pos, accumulators, caches);
+    return scale_evaluation(nnue, pos);
 }
 
 // Like evaluate(), but instead of returning a value, it returns
@@ -103,7 +81,7 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
     ss << std::showpoint << std::showpos << std::fixed << std::setprecision(2) << std::setw(15);
 
     Value nnue = network.evaluate(pos, *accumulators, *caches);
-    Value s_v  = scale_evaluation(nnue, VALUE_ZERO, pos);  // requires stm perspective
+    Value s_v  = scale_evaluation(nnue, pos);  // requires stm perspective
 
     ss << "NNUE evaluation          " << nnue << " (side to move, internal units)\n";
 

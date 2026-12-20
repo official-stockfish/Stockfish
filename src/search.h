@@ -114,22 +114,23 @@ struct PVMoves {
 // shallower and deeper in the tree during the search. Each search thread has
 // its own array of Stack objects, indexed by the current ply.
 struct Stack {
-    PVMoves*                    pv;
-    PieceToHistory*             continuationHistory;
-    CorrectionHistory<PieceTo>* continuationCorrectionHistory;
-    int                         ply;
-    Move                        currentMove;
-    Move                        excludedMove;
-    Value                       staticEval;
-    int                         statScore;
-    int                         moveCount;
-    bool                        inCheck;
-    bool                        ttPv;
-    bool                        ttHit;
-    bool                        followPV;
-    int                         cutoffCnt;
-    int                         reduction;
-    int                         priorNMPFailHigh;
+    PVMoves*                  pv;
+    PieceToHistory*           continuationHistory;
+    PieceToCorrectionHistory* continuationCorrectionHistory;
+    CaptureHistoryEntry*      captureEntry;
+    int                       ply;
+    Move                      currentMove;
+    Move                      excludedMove;
+    Value                     staticEval;
+    int                       statScore;
+    int                       moveCount;
+    bool                      inCheck;
+    bool                      ttPv;
+    bool                      ttHit;
+    bool                      followPV;
+    int                       cutoffCnt;
+    int                       reduction;
+    int                       priorNMPFailHigh;
 };
 
 
@@ -138,7 +139,13 @@ struct Stack {
 // fail low). Score is normally set at -VALUE_INFINITE for all non-pv moves.
 struct RootMove {
 
-    explicit RootMove(Move m) { pv.push_back(m); }
+    explicit RootMove(Move m) {
+        pv.push_back(m);
+        previousPV.push_back(m);
+    }
+    void
+    update_pv(Value value, Value alpha, Value beta, int selectiveDepth, const PVMoves& childPv);
+    void update_statistics(Value value, u64 nodesSearched);
     bool extract_ponder_from_tt(const TranspositionTable& tt, Position& pos);
     bool is_inexact() const { return inexactLower || inexactUpper; }
     bool is_exact_loss() const {
@@ -331,8 +338,8 @@ class Worker {
     ButterflyHistory mainHistory;
     LowPlyHistory    lowPlyHistory;
 
-    CapturePieceToHistory           captureHistory;
-    CorrectionHistory<Continuation> continuationCorrectionHistory;
+    CapturePieceToHistory         captureHistory;
+    ContinuationCorrectionHistory continuationCorrectionHistory;
 
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;
@@ -340,14 +347,11 @@ class Worker {
 
    private:
     bool iterative_deepening();
+    void search_aspiration_window(Stack* ss, usize multiPV, int searchAgainCounter);
 
-    void do_move(Position&    pos,
-                 const Move   move,
-                 StateInfo&   st,
-                 const bool   givesCheck,
-                 const bool   capture,
-                 Stack* const ss);
-    void do_null_move(Position& pos, StateInfo& st, Stack* const ss);
+    void
+    do_move(Position& pos, const Move move, const bool givesCheck, const bool capture, Stack& ss);
+    void do_null_move(Position& pos, Stack* const ss);
     void undo_move(Position& pos, const Move move);
     void undo_null_move(Position& pos);
 
@@ -379,10 +383,7 @@ class Worker {
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
 
-    Value optimism[COLOR_NB];
-
     Position  rootPos;
-    StateInfo rootState;
     RootMoves rootMoves;
     Depth     rootDepth;
     bool      seekMate = false;

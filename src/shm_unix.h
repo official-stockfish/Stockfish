@@ -48,8 +48,6 @@
 #include <unistd.h>
 #include <limits.h>
 
-#define SF_MAX_SEM_NAME_LEN NAME_MAX
-
 #include "memory.h"
 #include "misc.h"
 #include "thread_native.h"
@@ -100,6 +98,13 @@ class SharedMemoryRegistry {
             unlink(path.c_str());
     }
 };
+
+// A process may own several SharedMemory instances for the same segment.
+// Give every server its own endpoint instead of relying on the PID alone.
+inline u64 next_socket_id() noexcept {
+    static std::atomic<u64> sequence{0};
+    return sequence.fetch_add(1, std::memory_order_relaxed);
+}
 
 }  // namespace detail
 
@@ -203,9 +208,8 @@ class SharedMemory {
     static_assert(!std::is_pointer_v<T>, "T cannot be a pointer type");
 
    private:
-    std::string name_;
-    void*       mapped_ptr_ = nullptr;
-    T*          data_ptr_   = nullptr;  // = mapped_ptr_
+    void* mapped_ptr_ = nullptr;
+    T*    data_ptr_   = nullptr;  // = mapped_ptr_
 
     // Fishes will put their .sock files in this folder, and each folder is associated with a single underlying
     // shared memfd. Therefore in a NUMA setting, we may have multiple such folders
@@ -230,10 +234,10 @@ class SharedMemory {
 
    public:
     explicit SharedMemory(const std::string& name, const TempRoot& tempRoot) noexcept :
-        name_(name),
         shared_dir_(tempRoot.prefix + "/" + make_sentinel_base(name)),
         init_lock_path_(shared_dir_ + "/init_lock"),
-        socket_path_(shared_dir_ + "/" + std::to_string(getpid()) + ".sock") {}
+        socket_path_(shared_dir_ + "/" + std::to_string(getpid()) + "."
+                     + std::to_string(detail::next_socket_id()) + ".sock") {}
 
     ~SharedMemory() noexcept {
         if (!socket_path_.empty())
@@ -261,8 +265,6 @@ class SharedMemory {
 
     bool is_serving() const noexcept { return server_thread_.joinable(); }
 
-    const std::string& name() const noexcept { return name_; }
-
     const T& get() const noexcept {
         assert(data_ptr_ != nullptr);
 
@@ -271,7 +273,6 @@ class SharedMemory {
 
    private:
     void swap(SharedMemory& other) noexcept {
-        std::swap(name_, other.name_);
         std::swap(mapped_ptr_, other.mapped_ptr_);
         std::swap(data_ptr_, other.data_ptr_);
         std::swap(shared_dir_, other.shared_dir_);
@@ -532,12 +533,17 @@ class SharedMemory {
 
             if (creator)
             {
-                // Creator is responsible for initialization
-                *mapped_mem = initial_value;
-
 #if defined(__linux__)
+                // Collapse before writing, to avoid faulting in and then copying every small page.
+                // Empty memory cannot be collapsed, so touch each huge page first.
+                for (usize i = 0; i < sizeof(T); i += 2 * 1024 * 1024)
+                    reinterpret_cast<char*>(mapped_mem)[i] = 0;
+
                 (void) madvise(mapped_mem, sizeof(T), MADV_COLLAPSE);
 #endif
+
+                // Creator is responsible for initialization
+                *mapped_mem = initial_value;
             }
 
             mapped_ptr_ = data_ptr_ = mapped_mem;

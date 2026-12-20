@@ -95,7 +95,7 @@ Option::Option(const char* v, OnChange f) :
 Option::Option(bool v, OnChange f) :
     type("check"),
     on_change(std::move(f)) {
-    defaultValue = currentValue = (v ? "true" : "false");
+    defaultValue = currentValue = v ? "true" : "false";
 }
 
 Option::Option(OnChange f) :
@@ -119,7 +119,7 @@ Option::Option(const char* v, const char* cur, OnChange f) :
 
 Option::operator int() const {
     assert(type == "check" || type == "spin");
-    return (type == "spin" ? std::stoi(currentValue) : currentValue == "true");
+    return type == "spin" ? std::stoi(currentValue) : currentValue == "true";
 }
 
 Option::operator std::string() const {

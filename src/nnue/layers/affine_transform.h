@@ -22,8 +22,10 @@
 #define NNUE_LAYERS_AFFINE_TRANSFORM_H_INCLUDED
 
 #include <cstdint>
+#include <cstring>
 #include <iostream>
 
+#include "../../bitboard.h"
 #include "../../memory.h"
 #include "../nnue_common.h"
 #include "../simd.h"
@@ -106,16 +108,46 @@ affine_transform_non_ssse3(i32* output, const i8* weights, const i32* biases, co
         #endif
     }
     #else
+    if constexpr (OutputDimensions == 1)
+    {
+        i32 sum = biases[0];
+        for (IndexType i = 0; i < InputDimensions; ++i)
+            sum += input[i] * weights[i];
+        output[0] = sum;
+        return;
+    }
+
     std::memcpy(output, biases, sizeof(i32) * OutputDimensions);
 
-    // Traverse weights in transpose order to take advantage of input sparsity
-    for (IndexType i = 0; i < InputDimensions; ++i)
+    IndexType i = 0;
+    if constexpr (Is64Bit)
+    {
+        for (; i + 8 <= InputDimensions; i += 8)
+        {
+            // Inputs are at most 127, so adding 127 sets each nonzero byte's high bit without carry.
+            u64 group;
+            std::memcpy(&group, input + i, sizeof(group));
+            u64 bits = (group + 0x7F7F7F7F7F7F7F7FULL) & 0x8080808080808080ULL;
+            while (bits)
+            {
+                const IndexType lane = pop_lsb(bits) / 8;
+                const IndexType idx  = i + (IsLittleEndian ? lane : 7 - lane);
+                const i8*       w    = &weights[idx * OutputDimensions];
+                const int       in   = input[idx];
+                for (IndexType j = 0; j < OutputDimensions; ++j)
+                    output[j] += w[j] * in;
+            }
+        }
+    }
+
+    // Remaining inputs, or all inputs on 32-bit builds.
+    for (; i < InputDimensions; ++i)
         if (input[i])
         {
-            const i8* w  = &weights[i];
+            const i8* w  = &weights[i * OutputDimensions];
             const int in = input[i];
             for (IndexType j = 0; j < OutputDimensions; ++j)
-                output[j] += w[j * PaddedInputDimensions] * in;
+                output[j] += w[j] * in;
         }
     #endif
 }
@@ -171,26 +203,22 @@ class AffineTransform {
     static constexpr IndexType get_weight_index(IndexType i) {
 #ifdef ENABLE_SEQ_OPT
         return get_weight_index_scrambled(i);
-#else
+#elif defined(USE_SSE2) || defined(USE_NEON) || defined(USE_RVV)
         return i;
+#else
+        return i % PaddedInputDimensions * OutputDimensions + i / PaddedInputDimensions;
 #endif
     }
 
     // Read network parameters
     bool read_parameters(std::istream& stream) {
         read_little_endian<BiasType>(stream, biases, OutputDimensions);
+
+        // Read in bulk, as reading one weight at a time is slow
+        WeightType buffer[OutputDimensions * PaddedInputDimensions];
+        read_little_endian<WeightType>(stream, buffer, OutputDimensions * PaddedInputDimensions);
         for (IndexType i = 0; i < OutputDimensions * PaddedInputDimensions; ++i)
-            weights[get_weight_index(i)] = read_little_endian<WeightType>(stream);
-
-        return !stream.fail();
-    }
-
-    // Write network parameters
-    bool write_parameters(std::ostream& stream) const {
-        write_little_endian<BiasType>(stream, biases, OutputDimensions);
-
-        for (IndexType i = 0; i < OutputDimensions * PaddedInputDimensions; ++i)
-            write_little_endian<WeightType>(stream, weights[get_weight_index(i)]);
+            weights[get_weight_index(i)] = buffer[i];
 
         return !stream.fail();
     }

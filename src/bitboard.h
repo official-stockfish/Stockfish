@@ -122,9 +122,7 @@ constexpr Bitboard pawn_attacks_bb(Bitboard b) {
                       : shift(b, SOUTH_WEST) | shift(b, SOUTH_EAST);
 }
 
-constexpr Bitboard pawn_single_push_bb(Color c, Bitboard b) {
-    return shift(b, c == WHITE ? NORTH : SOUTH);
-}
+constexpr Bitboard pawn_single_push_bb(Color c, Bitboard b) { return shift(b, pawn_push(c)); }
 
 inline constexpr auto PawnPairBB = []() {
     std::array<Bitboard, SQUARE_NB> result{};

@@ -27,9 +27,9 @@
 #include <initializer_list>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <string_view>
-#include <utility>
 
 #include "bitboard.h"
 #include "history.h"
@@ -37,6 +37,11 @@
 #include "movegen.h"
 #include "syzygy/tbprobe.h"
 #include "uci.h"
+#include "zobrist.h"
+
+#ifdef USE_AVX512ICL
+    #include "geometry.h"
+#endif
 
 using std::string;
 
@@ -46,11 +51,45 @@ using namespace Attacks;
 
 namespace Zobrist {
 
-Key psq[PIECE_NB][SQUARE_NB];
-Key enpassant[FILE_NB];
-Key castling[CASTLING_RIGHT_NB];
-Key side, noPawns;
+// The least significant bit of keys is used to store the side to move.
+// The psq, enpassant and castling keys should have that bit set to zero.
+constexpr Key side = 1ULL;
 
+// No combination of ep and castling key components may cancel, so that a
+// matching piecePlacement and Zobrist key guarantee a unique position.
+static_assert(
+  [] {
+      for (int a = 0; a < CASTLING_RIGHT_NB; ++a)
+          for (int b = a; b < CASTLING_RIGHT_NB; ++b)
+              for (int f1 = 0; f1 <= FILE_NB; ++f1)  // 0 means no ep component
+                  for (int f2 = f1; f2 <= FILE_NB; ++f2)
+                  {
+                      Key cr = castling[a] ^ castling[b];
+                      Key ep = (f1 ? enpassant[f1 - 1] : 0) ^ (f2 ? enpassant[f2 - 1] : 0);
+                      if (a == b && f1 == f2)
+                          continue;  // identical components
+                      if ((cr ^ ep) == 0)
+                          return false;  // a cancellation exists
+                  }
+      return true;
+  }(),
+  "Zobrist ep/castling keys must not cancel: matching piecePlacement "
+  "and key guarantee a unique position");
+
+// the least significant bit is reserved for the side to move
+static_assert(
+  [] {
+      bool any = false;
+      for (auto& row : psq)
+          for (Key e : row)
+              any |= (e & 1ULL);
+      for (Key e : castling)
+          any |= (e & 1ULL);
+      for (Key e : enpassant)
+          any |= (e & 1ULL);
+      return !any;
+  }(),
+  "Least significant bit of psq, castling and ep keys must be zero");
 }
 
 namespace {
@@ -59,6 +98,29 @@ constexpr std::string_view PieceToChar(" PNBRQK  pnbrqk");
 
 static constexpr Piece Pieces[] = {W_PAWN, W_KNIGHT, W_BISHOP, W_ROOK, W_QUEEN, W_KING,
                                    B_PAWN, B_KNIGHT, B_BISHOP, B_ROOK, B_QUEEN, B_KING};
+
+// Pack pieces into nibbles: lower half of the board to even nibbles, upper half to odd nibbles
+inline std::array<u8, 32> pack_pieces(const std::array<Piece, SQUARE_NB>& arr) {
+    std::array<u8, 32> p;
+    for (int k = 0; k < 32; k += 8)
+    {
+        u64 a, b;
+        memcpy(&a, &arr[k], 8);
+        memcpy(&b, &arr[k + 32], 8);
+        a |= b << 4;
+        memcpy(&p[k], &a, 8);
+    }
+    return p;
+}
+
+inline void swap_nibble(std::array<u8, 32>& p, Square s1, Square s2) {
+    int i1 = int(s1) & 31, sh1 = (int(s1) & 0x20) >> 3;
+    int i2 = int(s2) & 31, sh2 = (int(s2) & 0x20) >> 3;
+    int swap = ((p[i1] >> sh1) ^ (p[i2] >> sh2)) & 0xF;
+    p[i1] ^= swap << sh1;
+    p[i2] ^= swap << sh2;
+}
+
 }  // namespace
 
 
@@ -87,13 +149,11 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
 
     if (Tablebases::MaxCardinality >= popcount(pos.pieces()) && !pos.can_castle(ANY_CASTLING))
     {
-        StateInfo st;
-
-        Position p;
-        p.set(pos.fen(), pos.is_chess960(), &st);
+        std::unique_ptr<Position> p = std::make_unique<Position>();
+        p->set(pos.fen(), pos.is_chess960());
         Tablebases::ProbeState s1, s2;
-        Tablebases::WDLScore   wdl = Tablebases::probe_wdl(p, &s1);
-        int                    dtz = Tablebases::probe_dtz(p, &s2);
+        Tablebases::WDLScore   wdl = Tablebases::probe_wdl(*p, &s1);
+        int                    dtz = Tablebases::probe_dtz(*p, &s2);
         os << "\nTablebases WDL: " << std::setw(4) << wdl << " (" << s1 << ")"
            << "\nTablebases DTZ: " << std::setw(4) << dtz << " (" << s2 << ")";
     }
@@ -102,71 +162,132 @@ std::ostream& operator<<(std::ostream& os, const Position& pos) {
 }
 
 
-// Implements Marcel van Kervinck's cuckoo algorithm to detect repetition of positions
-// for 3-fold repetition draws. The algorithm uses two hash tables with Zobrist hashes
-// to allow fast detection of recurring positions. For details see:
-// http://web.archive.org/web/20201107002606/https://marcelk.net/2013-04-06/paper/upcoming-rep-v2.pdf
+// Compile-time Robin Hood table of Zobrist hashes on top of Marcel van Kervinck's
+// upcoming repetition algorithm for reversible moves.
 
-// First and second hash functions for indexing the cuckoo tables
-inline int H1(Key h) { return h & 0x1fff; }
-inline int H2(Key h) { return (h >> 16) & 0x1fff; }
+// Robin Hood hashing is a variant of open addressing that reduces the variance of
+// probe sequence lengths by moving keys with shorter probe sequences to make room
+// for keys with longer probe sequences.
+// It's O(1) on average, and O(n) in the worst case (extremely unlikely)
 
-// Cuckoo tables with Zobrist hashes of valid reversible moves, and the moves themselves
-static std::array<Key, 8192>  cuckoo;
-static std::array<Move, 8192> cuckooMove;
+// References:
+//   Upcoming repetition: http://web.archive.org/web/20201107002606/https://marcelk.net/2013-04-06/paper/upcoming-rep-v2.pdf
+//   Robin hood hashing:  https://cs.uwaterloo.ca/research/tr/1986/CS-86-14.pdf
+constexpr int REPETITION_TABLE_SIZE = 8192;
+constexpr int REPETITION_TABLE_MASK = REPETITION_TABLE_SIZE - 1;
+constexpr int repetition_hash(Key key) { return key & REPETITION_TABLE_MASK; }
 
-// Initializes at startup the various arrays used to compute hash keys
-void Position::init() {
+struct RepetitionTable {
+    std::array<Key, REPETITION_TABLE_SIZE>  keys;
+    std::array<Move, REPETITION_TABLE_SIZE> moves;
+    // Similar to probe sequence length. Zero marks an empty slot; occupied distances are one-based.
+    std::array<u8, REPETITION_TABLE_SIZE> distances;
+    int                                   count;
+    int                                   maxDistance;
+};
 
-    PRNG rng(1070372);
-
+constexpr RepetitionTable generate_repetition_table() {
+    std::array<Key, REPETITION_TABLE_SIZE>  keys{};
+    std::array<Move, REPETITION_TABLE_SIZE> moves{};
+    std::array<u8, REPETITION_TABLE_SIZE>   distances{};
+    int                                     count       = 0;
+    int                                     maxDistance = 0;
     for (Piece pc : Pieces)
-        for (Square s = SQ_A1; s <= SQ_H8; ++s)
-            Zobrist::psq[pc][s] = rng.rand<Key>();
-    // pawns on these squares will promote
-    std::fill_n(Zobrist::psq[W_PAWN] + SQ_A8, 8, 0);
-    std::fill_n(Zobrist::psq[B_PAWN], 8, 0);
+    {
+        // only non-pawn moves are reversible relocations
+        if (type_of(pc) == PAWN)
+            continue;
 
-    for (File f = FILE_A; f <= FILE_H; ++f)
-        Zobrist::enpassant[f] = rng.rand<Key>();
-
-    for (int cr = NO_CASTLING; cr <= ANY_CASTLING; ++cr)
-        Zobrist::castling[cr] = rng.rand<Key>();
-
-    Zobrist::side    = rng.rand<Key>();
-    Zobrist::noPawns = rng.rand<Key>();
-
-    // Prepare the cuckoo tables
-    cuckoo.fill(0);
-    cuckooMove.fill(Move::none());
-    [[maybe_unused]] int count = 0;
-    for (Piece pc : Pieces)
         for (Square s1 = SQ_A1; s1 <= SQ_H8; ++s1)
+        {
+            const Bitboard attacks = attacks_bb(type_of(pc), s1);
             for (Square s2 = Square(s1 + 1); s2 <= SQ_H8; ++s2)
-                if ((type_of(pc) != PAWN) && (attacks_bb(type_of(pc), s1, 0) & s2))
+                if (attacks & s2)
                 {
-                    Move move = Move(s1, s2);
-                    Key  key  = Zobrist::psq[pc][s1] ^ Zobrist::psq[pc][s2] ^ Zobrist::side;
-                    int  i    = H1(key);
+                    Move move     = Move(s1, s2);
+                    Key  key      = Zobrist::psq[pc][s1] ^ Zobrist::psq[pc][s2] ^ Zobrist::side;
+                    int  i        = repetition_hash(key);
+                    int  distance = 1;
                     while (true)
                     {
-                        std::swap(cuckoo[i], key);
-                        std::swap(cuckooMove[i], move);
-                        if (move == Move::none())  // Arrived at empty slot?
+                        // If the distance is too large, return an invalid table
+                        if (distance > 255)
+                            return {keys, moves, distances, -1, distance};
+
+                        // If the slot is empty, insert the key and move
+                        if (distances[i] == 0)
+                        {
+                            keys[i]      = key;
+                            moves[i]     = move;
+                            distances[i] = u8(distance);
+                            maxDistance  = std::max(maxDistance, distance);
                             break;
-                        i = (i == H1(key)) ? H2(key) : H1(key);  // Push victim to alternative slot
+                        }
+
+                        // If the current slot has a smaller distance than the new key, swap the
+                        // smaller ("poorer") key and continue probing with the displaced
+                        // ("richer") key.
+                        if (distances[i] < distance)
+                        {
+                            swap_constexpr(keys[i], key);
+                            swap_constexpr(moves[i], move);
+                            int displacedDistance = distances[i];
+                            distances[i]          = u8(distance);
+                            distance              = displacedDistance;
+                            maxDistance           = std::max(maxDistance, int(distances[i]));
+                        }
+
+                        // Advance to the next slot in the probe sequence
+                        ++distance;
+                        i = (i + 1) & REPETITION_TABLE_MASK;
                     }
                     count++;
                 }
-    assert(count == 3668);
+        }
+    }
+    return {keys, moves, distances, count, maxDistance};
 }
 
+constexpr RepetitionTable repetitionTable = generate_repetition_table();
+
+constexpr bool repetition_table_is_valid() {
+    int count       = 0;
+    int maxDistance = 0;
+    for (int i = 0; i < REPETITION_TABLE_SIZE; ++i)
+    {
+        int distance = repetitionTable.distances[i];
+        if (!distance)
+            continue;
+
+        ++count;
+        maxDistance       = std::max(maxDistance, distance);
+        int j             = repetition_hash(repetitionTable.keys[i]);
+        int probeDistance = 1;
+        for (; j != i; ++probeDistance)
+        {
+            if (repetitionTable.distances[j] < probeDistance
+                || repetitionTable.keys[j] == repetitionTable.keys[i])
+                return false;
+            j = (j + 1) & REPETITION_TABLE_MASK;
+        }
+
+        if (distance != probeDistance)
+            return false;
+    }
+
+    return count == repetitionTable.count && maxDistance == repetitionTable.maxDistance;
+}
+
+// Check if the repetition table is valid.
+static_assert(repetitionTable.count == 3668, "repetition table insertion count must be stable");
+static_assert(repetitionTable.maxDistance <= 255,
+              "repetition table displacement must fit in one byte");
+static_assert(repetition_table_is_valid(), "repetition table lookup invariants must hold");
 
 // Initializes the position object with the given FEN string.
 // The FEN string is strictly validated; if it is invalid or inconsistent,
 // a PositionSetError describing the problem is returned, otherwise std::nullopt.
-std::optional<PositionSetError>
-Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
+std::optional<PositionSetError> Position::set(const string& fenStr, bool isChess960) {
     /*
    A FEN string defines a particular position using only the ASCII character set.
 
@@ -204,10 +325,10 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
 
     unsigned char      token;
     std::istringstream ss(fenStr);
-
     std::memset(reinterpret_cast<char*>(this), 0, sizeof(Position));
-    std::memset(si, 0, sizeof(StateInfo));
-    st = si;
+
+    st = &stateInfos[stateIdx];
+
 
     ss >> std::noskipws;
 
@@ -226,7 +347,7 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
 
         if (isdigit(token))
         {
-            const int diff = (token - '0');
+            const int diff = token - '0';
             if (diff < 1 || diff > 8)
                 return PositionSetError("Invalid FEN. Invalid number of squares to skip.");
 
@@ -294,7 +415,7 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
     if (token != 'w' && token != 'b')
         return PositionSetError(std::string("Invalid FEN. Invalid side to move: ")
                                 + std::string(1, token));
-    sideToMove = (token == 'w' ? WHITE : BLACK);
+    sideToMove = token == 'w' ? WHITE : BLACK;
     if (!(ss >> token) || !isspace(token) || ss.eof())
         return PositionSetError("Invalid FEN. Expected whitespace after side to move.");
 
@@ -324,52 +445,32 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
         if (++num_castling_rights > 4)
             return PositionSetError("Invalid FEN. Maximum of 4 castling rights can be specified.");
 
-        Square rsq  = SQ_NONE;
-        Square ksq  = SQ_NONE;
-        Color  c    = islower(token) ? BLACK : WHITE;
-        Piece  rook = make_piece(c, ROOK);
-        Piece  king = make_piece(c, KING);
-
-        token = char(toupper(token));
-
-        if (token == 'K' || token == 'Q')
-        {
-            const int dir = token == 'K' ? -1 : 1;
-            Square    sq  = relative_square(c, token == 'K' ? SQ_H1 : SQ_A1);
-            // Look for a rook and a king for the castling. King must come later.
-            // Only the first rook is noted.
-            // If the castling rights are available the king must always be between files 2 and 7 inclusive
-            // so there is no need to check the last square.
-            for (int i = 0; i < 7; ++i, sq = Square(sq + dir))
-            {
-                const Piece pc = piece_on(sq);
-                if (pc == king)
-                {
-                    ksq = sq;
-                    break;
-                }
-                else if (pc == rook && rsq == SQ_NONE)
-                    rsq = sq;
-            }
-        }
-        else if (token >= 'A' && token <= 'H')
-        {
-            const Square rsqCandidate = make_square(File(token - 'A'), relative_rank(c, RANK_1));
-            if (piece_on(rsqCandidate) == rook)
-                rsq = rsqCandidate;
-
-            // If the castling rights are available the king must always be between files 2 and 7 inclusive.
-            Square sq = square<KING>(c);
-            if (relative_rank(c, sq) == RANK_1 && file_of(sq) >= FILE_B && file_of(sq) <= FILE_G)
-                ksq = sq;
-        }
-        else
+        char upper = toupper(token);
+        if (upper != 'K' && upper != 'Q' && (upper < 'A' || upper > 'H'))
             return PositionSetError(std::string("Invalid FEN. Expected castling rights. Got: ")
                                     + std::string(1, token));
 
-        // Only apply castling rights if they can be valid.
-        if (ksq != SQ_NONE && rsq != SQ_NONE)
+        Color  c   = islower(token) ? BLACK : WHITE;
+        Square ksq = square<KING>(c);
+
+        if (rank_of(ksq) != relative_rank(c, RANK_1) || file_of(ksq) == FILE_A
+            || file_of(ksq) == FILE_H)
+            continue;
+
+        Bitboard rooks = pieces(c, ROOK);
+        if (upper == 'K')
+            rooks &= between_bb(ksq, relative_square(c, SQ_H1));
+        else if (upper == 'Q')
+            rooks &= between_bb(ksq, relative_square(c, SQ_A1));
+        else
+            rooks &=
+              square_bb(make_square(static_cast<File>(upper - 'A'), relative_rank(c, RANK_1)));
+
+        if (rooks)
+        {
+            Square rsq = upper == 'K' ? msb(rooks) : lsb(rooks);
             set_castling_right(c, rsq);
+        }
     }
 
     // 4. En passant square.
@@ -387,7 +488,7 @@ Position::set(const string& fenStr, bool isChess960, StateInfo* si) {
             st->epSquare = make_square(File(col - 'a'), Rank(row - '1'));
 
             Bitboard pawns = attacks_bb(PAWN, st->epSquare, ~sideToMove) & pieces(sideToMove, PAWN);
-            Bitboard target = (pieces(~sideToMove, PAWN) & (st->epSquare + pawn_push(~sideToMove)));
+            Bitboard target = pieces(~sideToMove, PAWN) & (st->epSquare + pawn_push(~sideToMove));
             Bitboard occ    = pieces() ^ target ^ st->epSquare;
 
             // En passant square will be considered only if
@@ -494,10 +595,10 @@ void Position::compute_threats() const {
 // The function is only used when a new position is set up
 void Position::set_state() const {
 
-    st->key               = 0;
-    st->minorPieceKey     = 0;
-    st->nonPawnKey[WHITE] = st->nonPawnKey[BLACK] = 0;
-    st->pawnKey                                   = Zobrist::noPawns;
+    st->key               = sideToMove;
+    st->minorPieceKey     = 0ULL;
+    st->nonPawnKey[WHITE] = st->nonPawnKey[BLACK] = 0ULL;
+    st->pawnKey                                   = 0ULL;
     st->nonPawnMaterial[WHITE] = st->nonPawnMaterial[BLACK] = VALUE_ZERO;
     st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~sideToMove);
 
@@ -529,25 +630,24 @@ void Position::set_state() const {
     if (st->epSquare != SQ_NONE)
         st->key ^= Zobrist::enpassant[file_of(st->epSquare)];
 
-    if (sideToMove == BLACK)
-        st->key ^= Zobrist::side;
-
     st->key ^= Zobrist::castling[st->castlingRights];
     st->materialKey = compute_material_key();
+
+    st->piecePlacement = pack_pieces(board);
 }
 
 Key Position::compute_material_key() const {
     Key k = 0;
     for (Piece pc : Pieces)
         for (int cnt = 0; cnt < pieceCount[pc]; ++cnt)
-            k ^= Zobrist::psq[pc][8 + cnt];
+            k ^= Zobrist::material(pc, cnt);
     return k;
 }
 
 
 // Overload to initialize the position object with the given endgame code string
 // like "KBPKN". It's mainly a helper to get the material key out of an endgame code.
-std::optional<PositionSetError> Position::set(const string& code, Color c, StateInfo* si) {
+std::optional<PositionSetError> Position::set(const string& code, Color c) {
 
     assert(code[0] == 'K');
 
@@ -562,7 +662,7 @@ std::optional<PositionSetError> Position::set(const string& code, Color c, State
     string fenStr = "8/" + sides[0] + char(8 - sides[0].length() + '0') + "/8/8/8/8/" + sides[1]
                   + char(8 - sides[1].length() + '0') + "/8 w - - 0 10";
 
-    return set(fenStr, false, si);
+    return set(fenStr, false);
 }
 
 
@@ -778,26 +878,25 @@ bool Position::gives_check(Move m) const {
 // to a StateInfo object. The move is assumed to be legal.
 // If a pointer to the shared histories is passed, their entries for the
 // new position will be prefetched.
-void Position::do_move(
-  Move m, StateInfo& newSt, bool givesCheck, Dirties& dirties, const SharedHistories* history) {
+void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHistories* history) {
 
     assert(m.is_ok());
-    assert(&newSt != st);
 
-    Key k = st->key ^ Zobrist::side;
+    StateInfo* previousSt = st;
+    stateIdx              = (stateIdx + 1) & (MAX_HIST - 1);
+    st                    = &stateInfos[stateIdx];
 
     // Copy some fields of the old state to our new StateInfo object except the
-    // ones which are going to be recalculated from scratch anyway and then switch
-    // our state pointer to point to the new (ready to be updated) state.
-    std::memcpy(&newSt, st, offsetof(StateInfo, key));
-    newSt.previous = st;
-    st             = &newSt;
+    // ones which are going to be recalculated from scratch anyway
+    std::memcpy(st, previousSt, offsetof(StateInfo, key));
+
+    Key k = previousSt->key ^ Zobrist::side;
 
     // Increment ply counters. In particular, rule50 will be reset to zero later on
     // in case of a capture or a pawn move.
     ++gamePly;
     ++st->rule50;
-    ++st->pliesFromNull;
+    st->repWindow = std::min(st->repWindow + 1, MAX_HIST - 1);
 
     auto& dpps = dirties.dirtyPawnPairs;
     auto& dts  = dirties.dirtyThreats;
@@ -872,10 +971,11 @@ void Position::do_move(
 
         k ^= Zobrist::psq[captured][capsq];
         st->materialKey ^=
-          Zobrist::psq[captured][8 + pieceCount[captured] - (m.type_of() != EN_PASSANT)];
+          Zobrist::material(captured, pieceCount[captured] - (m.type_of() != EN_PASSANT));
 
         // Reset rule 50 counter
-        st->rule50 = 0;
+        st->rule50    = 0;
+        st->repWindow = 0;
     }
     else
         dp.remove_sq = SQ_NONE;
@@ -909,7 +1009,7 @@ void Position::do_move(
             if (pawns)
             {
                 Square   ksq         = square<KING>(them);
-                Bitboard notBlockers = ~st->previous->blockersForKing[them];
+                Bitboard notBlockers = ~previousSt->blockersForKing[them];
                 bool     noDiscovery = (from & notBlockers) || file_of(from) == file_of(ksq);
 
                 // If the pawn gives discovered check, ep is never legal. Else, if at least one
@@ -938,8 +1038,8 @@ void Position::do_move(
             // Update hash keys
             // Zobrist::psq[pc][to] is zero, so we don't need to clear it
             k ^= Zobrist::psq[promotion][to];
-            st->materialKey ^= Zobrist::psq[promotion][8 + pieceCount[promotion]]
-                             ^ Zobrist::psq[pc][8 + pieceCount[pc] - 1];
+            st->materialKey ^= Zobrist::material(promotion, pieceCount[promotion])
+                             ^ Zobrist::material(pc, pieceCount[pc] - 1);
             st->nonPawnKey[us] ^= Zobrist::psq[promotion][to];
 
             if (pt <= BISHOP)
@@ -953,7 +1053,8 @@ void Position::do_move(
         st->pawnKey ^= Zobrist::psq[pc][from] ^ Zobrist::psq[pc][to];
 
         // Reset rule 50 draw counter
-        st->rule50 = 0;
+        st->rule50    = 0;
+        st->repWindow = 0;
     }
 
     else
@@ -966,6 +1067,9 @@ void Position::do_move(
 
     // Update the key with the final value
     st->key = k;
+
+    // Switch side before prefetching to get correct history entries
+    sideToMove = ~sideToMove;
 
     if (history)
     {
@@ -1001,27 +1105,22 @@ void Position::do_move(
     // Calculate checkers bitboard (if move gives check)
     st->checkersBB = givesCheck ? attackers_to(square<KING>(them)) & pieces(us) : 0;
 
-    sideToMove = ~sideToMove;
-
     // Update king attacks used for fast check detection
     set_extra_bitboards();
+
+    st->piecePlacement = pack_pieces(board);
 
     // Calculate the repetition info. It is the ply distance from the previous
     // occurrence of the same position, negative in the 3-fold case, or zero
     // if the position was not repeated.
     st->repetition = 0;
-    int end        = std::min(st->rule50, st->pliesFromNull);
-    if (end >= 4)
+    for (int i = 4; i <= st->repWindow; i += 2)
     {
-        StateInfo* stp = st->previous->previous;
-        for (int i = 4; i <= end; i += 2)
+        StateInfo* stp = &stateInfos[(stateIdx - i) & (MAX_HIST - 1)];
+        if (stp->key == st->key && stp->piecePlacement == st->piecePlacement)
         {
-            stp = stp->previous->previous;
-            if (stp->key == st->key)
-            {
-                st->repetition = stp->repetition ? -i : i;
-                break;
-            }
+            st->repetition = stp->repetition ? -i : i;
+            break;
         }
     }
 
@@ -1081,7 +1180,7 @@ void Position::undo_move(Move m) {
                 capsq -= pawn_push(us);
 
                 assert(type_of(pc) == PAWN);
-                assert(to == st->previous->epSquare);
+                assert(to == stateInfos[(stateIdx - 1) & (MAX_HIST - 1)].epSquare);
                 assert(relative_rank(us, to) == RANK_6);
                 assert(piece_on(capsq) == NO_PIECE);
                 assert(st->capturedPiece == make_piece(~us, PAWN));
@@ -1092,11 +1191,194 @@ void Position::undo_move(Move m) {
     }
 
     // Finally point our state pointer back to the previous state
-    st = st->previous;
+    stateIdx = (stateIdx - 1) & (MAX_HIST - 1);
+    st       = &stateInfos[stateIdx];
     --gamePly;
 
     assert(pos_is_ok());
 }
+
+#ifdef USE_AVX512ICL
+
+template<bool PutPiece, bool Incoming>
+void write_multiple_dirties(
+  __m512i squares, __m512i pieces, u64 br, Piece pc, Square s, DirtyThreats* dts) {
+    static_assert(sizeof(DirtyThreat) == 4);
+
+    const int dt_count = popcount(br);
+    assert(dt_count <= 16);
+
+    const DirtyThreat dt_template = Incoming ? DirtyThreat{NO_PIECE, pc, Square(0), s, PutPiece}
+                                             : DirtyThreat{pc, NO_PIECE, s, Square(0), PutPiece};
+
+    const __m512i template_v = _mm512_set1_epi32(dt_template.raw());
+    auto*         write      = dts->list.make_space(dt_count);
+
+    // Extract the list of squares and upconvert to 32 bits. There are never more than 16
+    // incoming threats so this is sufficient.
+    __m512i threat_squares = _mm512_maskz_compress_epi8(br, squares);
+    threat_squares         = _mm512_cvtepi8_epi32(_mm512_castsi512_si128(threat_squares));
+
+    __m512i threat_pieces = _mm512_maskz_compress_epi8(br, pieces);
+    threat_pieces         = _mm512_cvtepi8_epi32(_mm512_castsi512_si128(threat_pieces));
+
+    // Shift the piece and square into place
+    threat_squares = _mm512_slli_epi32(threat_squares, Incoming ? DirtyThreat::PcSqOffset
+                                                                : DirtyThreat::ThreatenedSqOffset);
+    threat_pieces  = _mm512_slli_epi32(threat_pieces, Incoming ? DirtyThreat::PcOffset
+                                                               : DirtyThreat::ThreatenedPcOffset);
+
+    const __m512i dirties =
+      _mm512_ternarylogic_epi32(template_v, threat_squares, threat_pieces, 254 /* A | B | C */);
+    _mm512_storeu_si512(write, dirties);
+}
+
+template<bool PutPiece>
+void write_slider_dirties(
+  __m512i squares, __m512i pieces, u64 sliders, u64 victims, DirtyThreats* dts) {
+    static_assert(sizeof(DirtyThreat) == 4);
+
+    const int dt_count = popcount(victims);
+    assert(popcount(victims) == popcount(sliders) && dt_count <= 8);
+
+    const auto compress = [](u64 m, __m512i v) {
+        return _mm256_cvtepu8_epi32(_mm512_castsi512_si128(_mm512_maskz_compress_epi8(m, v)));
+    };
+    const auto flip = [](__m512i v) { return _mm512_shuffle_i64x2(v, v, 0b01001110); };
+
+    auto* write = dts->list.make_space(dt_count);
+
+    auto p1  = compress(sliders, pieces);
+    auto sq1 = compress(sliders, squares);
+    auto p2  = compress(victims, flip(pieces));
+    auto sq2 = compress(victims, flip(squares));
+
+    p1  = _mm256_slli_epi32(p1, DirtyThreat::PcOffset);
+    sq1 = _mm256_slli_epi32(sq1, DirtyThreat::PcSqOffset);
+    p2  = _mm256_slli_epi32(p2, DirtyThreat::ThreatenedPcOffset);
+    sq2 = _mm256_slli_epi32(sq2, DirtyThreat::ThreatenedSqOffset);
+
+    auto dirties = _mm256_or_si256(_mm256_or_si256(p1, sq1), _mm256_or_si256(p2, sq2));
+    if constexpr (!PutPiece)
+        dirties = _mm256_or_si256(dirties, _mm256_set1_epi32(0x80000000));
+    _mm256_storeu_si256((__m256i*) write, dirties);
+}
+
+template<bool PutPiece, bool ComputeRay, class NoRaysContaining>
+void Position::update_piece_threats(Piece               pc,
+                                    Square              s,
+                                    DirtyThreats* const dts,
+                                    // Silence spurious warning on GCC 10
+                                    [[maybe_unused]] NoRaysContaining noRaysContaining) const {
+    using namespace Geometry;
+
+    const auto squares = rayspace_permutation_for(s);
+    const auto pieces  = permute_board(squares, board);
+    const auto pbit    = convert_pieces_to_pbit(squares, pieces);
+    const u64  closest = find_closest(pbit);
+
+    if (type_of(pc) != KING)
+    {
+        const u64 outgoing = outgoing_threats(pc, pbit, closest);
+        const u64 incoming = incoming_threats(pc, pbit, closest);
+
+        write_multiple_dirties<PutPiece, false>(squares, pieces, outgoing, pc, s, dts);
+        write_multiple_dirties<PutPiece, true>(squares, pieces, incoming, pc, s, dts);
+    }
+
+    if constexpr (ComputeRay)
+    {
+        const u64 closest2 = [&] {
+            if constexpr (std::is_same_v<NoRaysContaining, std::nullptr_t>)
+                return closest;
+            else
+                return closest & exclusion_mask(squares, noRaysContaining);
+        }();
+
+        const u64 victims     = ray_flip(closest2 & non_king(pbit) & 0xFEFEFEFEFEFEFEFE);
+        const u64 sliders     = find_sliders(pbit, closest2);
+        const u64 discoveries = ray_fill(victims) & ray_fill(sliders);
+
+        write_slider_dirties<PutPiece>(squares, pieces, sliders & discoveries,
+                                       victims & discoveries, dts);
+    }
+}
+
+void update_piece_threats_on_move(
+  std::array<Piece, SQUARE_NB>& board, Piece pc, Square from, Square to, DirtyThreats* const dts) {
+    using namespace Geometry;
+
+    __m512i    mb        = _mm512_loadu_si512(board.data());
+    const auto src_board = mb;
+
+    mb = _mm512_mask_blend_epi8(square_bb(from), mb, _mm512_set1_epi8(NO_PIECE));
+    mb = _mm512_mask_blend_epi8(square_bb(to), mb, _mm512_set1_epi8(pc));
+    _mm512_storeu_si512(board.data(), mb);
+    const auto dst_board = mb;
+
+    const auto src_squares     = rayspace_permutation_for(from);
+    const auto dst_squares     = rayspace_permutation_for(to);
+    const auto src_pieces      = permute_board(src_squares, src_board);
+    const auto dst_pieces      = permute_board(dst_squares, dst_board);
+    const auto src_pbit        = convert_pieces_to_pbit(src_squares, src_pieces);
+    const auto dst_pbit        = convert_pieces_to_pbit(dst_squares, dst_pieces);
+    const u64  src_closest     = find_closest(src_pbit);
+    const u64  dst_closest     = find_closest(dst_pbit);
+    const u64  src_closest2    = src_closest & exclusion_mask(src_squares, to);
+    const u64  dst_closest2    = dst_closest & exclusion_mask(dst_squares, from);
+    const u64  src_victims     = ray_flip(src_closest2 & non_king(src_pbit) & 0xFEFEFEFEFEFEFEFE);
+    const u64  dst_victims     = ray_flip(dst_closest2 & non_king(dst_pbit) & 0xFEFEFEFEFEFEFEFE);
+    const u64  src_sliders     = find_sliders(src_pbit, src_closest2);
+    const u64  dst_sliders     = find_sliders(dst_pbit, dst_closest2);
+    const u64  src_discoveries = ray_fill(src_victims) & ray_fill(src_sliders);
+    const u64  dst_discoveries = ray_fill(dst_victims) & ray_fill(dst_sliders);
+
+    if (type_of(pc) != KING)
+    {
+        const u64 src_outgoing = outgoing_threats(pc, src_pbit, src_closest);
+        const u64 dst_outgoing = outgoing_threats(pc, dst_pbit, dst_closest);
+        const u64 src_incoming = incoming_threats(pc, src_pbit, src_closest);
+        const u64 dst_incoming = incoming_threats(pc, dst_pbit, dst_closest);
+
+        write_multiple_dirties<false, false>(src_squares, src_pieces, src_outgoing, pc, from, dts);
+        write_multiple_dirties<false, true>(src_squares, src_pieces, src_incoming, pc, from, dts);
+        write_multiple_dirties<true, false>(dst_squares, dst_pieces, dst_outgoing, pc, to, dts);
+        write_multiple_dirties<true, true>(dst_squares, dst_pieces, dst_incoming, pc, to, dts);
+    }
+
+    write_slider_dirties<false>(src_squares, src_pieces, src_sliders & src_discoveries,
+                                src_victims & src_discoveries, dts);
+    write_slider_dirties<true>(dst_squares, dst_pieces, dst_sliders & dst_discoveries,
+                               dst_victims & dst_discoveries, dts);
+}
+
+void update_piece_threats_on_mutate(
+  std::array<Piece, SQUARE_NB>& board, Piece oldPc, Piece pc, Square s, DirtyThreats* const dts) {
+    using namespace Geometry;
+
+    __m512i    mb        = _mm512_loadu_si512(board.data());
+    const auto src_board = mb;
+
+    mb = _mm512_mask_blend_epi8(square_bb(s), mb, _mm512_set1_epi8(pc));
+    _mm512_storeu_si512(board.data(), mb);
+
+    const auto squares = rayspace_permutation_for(s);
+    const auto pieces  = permute_board(squares, src_board);
+    const auto pbit    = convert_pieces_to_pbit(squares, pieces);
+    const u64  closest = find_closest(pbit);
+
+    const u64 old_outgoing = outgoing_threats(oldPc, pbit, closest);
+    const u64 old_incoming = incoming_threats(oldPc, pbit, closest);
+    const u64 new_outgoing = outgoing_threats(pc, pbit, closest);
+    const u64 new_incoming = incoming_threats(pc, pbit, closest);
+
+    write_multiple_dirties<false, false>(squares, pieces, old_outgoing, oldPc, s, dts);
+    write_multiple_dirties<false, true>(squares, pieces, old_incoming, oldPc, s, dts);
+    write_multiple_dirties<true, false>(squares, pieces, new_outgoing, pc, s, dts);
+    write_multiple_dirties<true, true>(squares, pieces, new_incoming, pc, s, dts);
+}
+
+#else
 
 inline void add_dirty_threat(DirtyThreats* const dts,
                              bool                putPiece,
@@ -1107,52 +1389,16 @@ inline void add_dirty_threat(DirtyThreats* const dts,
     dts->list.push_back({pc, threatened, s, threatenedSq, putPiece});
 }
 
-#ifdef USE_AVX512ICL
-// Given a DirtyThreat template and bit offsets to insert the piece type and square, write the threats
-// present at the given bitboard.
-template<int SqShift, int PcShift>
-void write_multiple_dirties(const Position& p,
-                            Bitboard        mask,
-                            DirtyThreat     dt_template,
-                            DirtyThreats*   dts) {
-    static_assert(sizeof(DirtyThreat) == 4);
-
-    const __m512i board    = _mm512_loadu_si512(p.piece_array().data());
-    const int     dt_count = popcount(mask);
-    assert(dt_count <= 16);
-
-    const __m512i template_v = _mm512_set1_epi32(dt_template.raw());
-    auto*         write      = dts->list.make_space(dt_count);
-
-    // Extract the list of squares and upconvert to 32 bits. There are never more than 16
-    // incoming threats so this is sufficient.
-    __m512i threat_squares = _mm512_maskz_compress_epi8(mask, AllSquares);
-    threat_squares         = _mm512_cvtepi8_epi32(_mm512_castsi512_si128(threat_squares));
-
-    __m512i threat_pieces =
-      _mm512_maskz_permutexvar_epi8(0x1111111111111111ULL, threat_squares, board);
-
-    // Shift the piece and square into place
-    threat_squares = _mm512_slli_epi32(threat_squares, SqShift);
-    threat_pieces  = _mm512_slli_epi32(threat_pieces, PcShift);
-
-    const __m512i dirties =
-      _mm512_ternarylogic_epi32(template_v, threat_squares, threat_pieces, 254 /* A | B | C */);
-    _mm512_storeu_si512(write, dirties);
-}
-#endif
-
 constexpr bool can_slider_threat(Piece pc, Piece slider) {
     return type_of(pc) != QUEEN || type_of(slider) == QUEEN;
 }
 
-template<bool ComputeRay>
+template<bool PutPiece, bool ComputeRay, class NoRaysContaining>
 void Position::update_piece_threats(Piece               pc,
-                                    bool                putPiece,
                                     Square              s,
                                     DirtyThreats* const dts,
                                     // Silence spurious warning on GCC 10
-                                    [[maybe_unused]] Bitboard noRaysContaining) const {
+                                    [[maybe_unused]] NoRaysContaining noRaysContaining) const {
     const Bitboard occupied         = pieces();
     const auto [bAttacks, rAttacks] = both_attacks_bb(s, occupied);
     const Bitboard  sliderAttacks   = bAttacks | rAttacks;
@@ -1161,6 +1407,13 @@ void Position::update_piece_threats(Piece               pc,
     const Bitboard  sliders = (pieces(BISHOP, QUEEN) & bAttacks) | (pieces(ROOK, QUEEN) & rAttacks);
 
     auto process_sliders = [&](bool addDirectAttacks) {
+        const Bitboard noRaysContainingBB = [&] {
+            if constexpr (std::is_same_v<NoRaysContaining, std::nullptr_t>)
+                return -1;
+            else
+                return s | noRaysContaining;
+        }();
+
         Bitboard b = sliders;
         while (b)
         {
@@ -1171,16 +1424,16 @@ void Position::update_piece_threats(Piece               pc,
             const Bitboard discovered = ray & sliderAttacks & occupiedNoK;
 
             assert(!more_than_one(discovered));
-            if (discovered && (ray & noRaysContaining) != noRaysContaining)
+            if (discovered && (ray & noRaysContainingBB) != noRaysContainingBB)
             {
                 const Square threatenedSq = lsb(discovered);
                 const Piece  threatenedPc = piece_on(threatenedSq);
                 if (can_slider_threat(threatenedPc, slider))
-                    add_dirty_threat(dts, !putPiece, slider, threatenedPc, sliderSq, threatenedSq);
+                    add_dirty_threat(dts, !PutPiece, slider, threatenedPc, sliderSq, threatenedSq);
             }
 
             if (addDirectAttacks && can_slider_threat(pc, slider))
-                add_dirty_threat(dts, putPiece, slider, pc, sliderSq, s);
+                add_dirty_threat(dts, PutPiece, slider, pc, sliderSq, s);
         }
     };
 
@@ -1198,27 +1451,14 @@ void Position::update_piece_threats(Piece               pc,
     Bitboard       threatened    = (pt == BISHOP  ? bAttacks
                                     : pt == ROOK  ? rAttacks
                                     : pt == QUEEN ? sliderAttacks
-                                    : pt == PAWN  ? PseudoAttacks[color_of(pc)][s]
-                                                  : PseudoAttacks[pt][s])
+                                                  : attacks_bb(pt, s, color_of(pc)))
                         & threatTargets;
-    Bitboard incomingThreats = PseudoAttacks[KNIGHT][s] & pieces(KNIGHT);
+    Bitboard incomingThreats = attacks_bb(KNIGHT, s) & pieces(KNIGHT);
 
     if (pt == KNIGHT || pt == ROOK)
         incomingThreats |= (attacks_bb(PAWN, s, WHITE) & pieces(BLACK, PAWN))
                          | (attacks_bb(PAWN, s, BLACK) & pieces(WHITE, PAWN));
 
-#ifdef USE_AVX512ICL
-    write_multiple_dirties<DirtyThreat::ThreatenedSqOffset, DirtyThreat::ThreatenedPcOffset>(
-      *this, threatened, {pc, NO_PIECE, s, Square(0), putPiece}, dts);
-
-    const Bitboard directSliders = pt == QUEEN ? sliders & pieces(QUEEN) : sliders;
-    write_multiple_dirties<DirtyThreat::PcSqOffset, DirtyThreat::PcOffset>(
-      *this, directSliders | incomingThreats, {NO_PIECE, pc, Square(0), s, putPiece}, dts);
-
-    // For ICL, direct threats were written above
-    if constexpr (ComputeRay)
-        process_sliders(false);
-#else
     while (threatened)
     {
         Square threatenedSq = pop_lsb(threatened);
@@ -1226,7 +1466,7 @@ void Position::update_piece_threats(Piece               pc,
         assert(threatenedSq != s);
         assert(threatenedPc != NO_PIECE);
 
-        add_dirty_threat(dts, putPiece, pc, threatenedPc, s, threatenedSq);
+        add_dirty_threat(dts, PutPiece, pc, threatenedPc, s, threatenedSq);
     }
 
     if constexpr (ComputeRay)
@@ -1241,10 +1481,11 @@ void Position::update_piece_threats(Piece               pc,
         assert(srcSq != s);
         assert(srcPc != NO_PIECE);
 
-        add_dirty_threat(dts, putPiece, srcPc, pc, srcSq, s);
+        add_dirty_threat(dts, PutPiece, srcPc, pc, srcSq, s);
     }
-#endif
 }
+
+#endif
 
 Key Position::prefetch_key(Move m) const {
     Square from     = m.from_sq();
@@ -1297,16 +1538,18 @@ void Position::do_castling(Color                              us,
 
 // Used to do a "null move": it flips
 // the side to move without executing any move on the board.
-void Position::do_null_move(StateInfo& newSt) {
+void Position::do_null_move() {
 
     assert(!checkers());
-    assert(&newSt != st);
+
+    StateInfo* previousSt = st;
+    stateIdx              = (stateIdx + 1) & (MAX_HIST - 1);
+    st                    = &stateInfos[stateIdx];
 
     // Remaining fields are recomputed, invalidated or overwritten below.
-    std::memcpy(&newSt, st, offsetof(StateInfo, blockersForKing));
+    std::memcpy(st, previousSt, offsetof(StateInfo, blockersForKing));
+    st->piecePlacement = previousSt->piecePlacement;
 
-    newSt.previous = st;
-    st             = &newSt;
 
     if (st->epSquare != SQ_NONE)
     {
@@ -1316,7 +1559,7 @@ void Position::do_null_move(StateInfo& newSt) {
 
     st->key ^= Zobrist::side;
 
-    st->pliesFromNull = 0;
+    st->repWindow = 0;
 
     st->capturedPiece = NO_PIECE;
 
@@ -1335,7 +1578,8 @@ void Position::undo_null_move() {
 
     assert(!checkers());
 
-    st         = st->previous;
+    stateIdx   = (stateIdx - 1) & (MAX_HIST - 1);
+    st         = &stateInfos[stateIdx];
     sideToMove = ~sideToMove;
 }
 
@@ -1465,16 +1709,9 @@ bool Position::is_repetition(int ply) const { return st->repetition && st->repet
 // Tests whether there has been at least one repetition
 // of positions since the last capture or pawn move.
 bool Position::has_repeated() const {
-
-    StateInfo* stc = st;
-    int        end = std::min(st->rule50, st->pliesFromNull);
-    while (end-- >= 4)
-    {
-        if (stc->repetition)
+    for (int i = 0; i <= st->repWindow - 4; ++i)
+        if (stateInfos[(stateIdx - i) & (MAX_HIST - 1)].repetition)
             return true;
-
-        stc = stc->previous;
-    }
     return false;
 }
 
@@ -1482,37 +1719,54 @@ bool Position::has_repeated() const {
 // Tests if the position has a move which draws by repetition.
 // This function accurately matches the outcome of is_draw() over all legal moves.
 bool Position::upcoming_repetition(int ply) const {
+    Key originalKey = st->key;
+    Key other       = originalKey ^ stateInfos[(stateIdx - 1) & (MAX_HIST - 1)].key ^ Zobrist::side;
 
-    int end = std::min(st->rule50, st->pliesFromNull);
-
-    if (end < 3)
-        return false;
-
-    Key        originalKey = st->key;
-    StateInfo* stp         = st->previous;
-    Key        other       = originalKey ^ stp->key ^ Zobrist::side;
-
-    for (int i = 3; i <= end; i += 2)
+    for (int i = 3; i <= st->repWindow; i += 2)
     {
-        stp = stp->previous;
-        other ^= stp->key ^ stp->previous->key ^ Zobrist::side;
-        stp = stp->previous;
+        const StateInfo* stp0 = &stateInfos[(stateIdx - i + 1) & (MAX_HIST - 1)];
+        const StateInfo* stp  = &stateInfos[(stateIdx - i) & (MAX_HIST - 1)];
+        other ^= stp0->key ^ stp->key ^ Zobrist::side;
 
         if (other != 0)
             continue;
 
         Key moveKey = originalKey ^ stp->key;
 
-        if (int j = H1(moveKey); cuckoo[j] == moveKey || (j = H2(moveKey), cuckoo[j] == moveKey))
-        {
-            Move   move = cuckooMove[j];
-            Square s1   = move.from_sq();
-            Square s2   = move.to_sq();
+        int j        = repetition_hash(moveKey);
+        int distance = 1;
 
-            // For nodes before or at the root, check that the move is a
-            // repetition rather than a move to the current position.
-            if (!((between_bb(s1, s2) ^ s2) & pieces()) && (ply > i || stp->repetition))
-                return true;
+        // Probe the repetition table for a move with the same key and distance from the current position.
+        while (repetitionTable.distances[j] >= distance)
+        {
+            // If the keys match, check if the move is a repetition of the current position.
+            if (repetitionTable.keys[j] == moveKey)
+            {
+                Move   move = repetitionTable.moves[j];
+                Square s1   = move.from_sq();
+                Square s2   = move.to_sq();
+
+                // The path must be clear of pieces for a move to be legal.
+                if (!((between_bb(s1, s2) ^ s2) & pieces()))
+                {
+                    auto b = st->piecePlacement;
+                    swap_nibble(b, s1, s2);
+
+                    if (b == stp->piecePlacement)
+                    {
+                        // For nodes before or at the root, check that the move is a
+                        // repetition rather than a move to the current position.
+                        if (ply > i || stp->repetition)
+                            return true;
+                    }
+                }
+
+                break;
+            }
+
+            // Advance to the next slot in the probe sequence
+            ++distance;
+            j = (j + 1) & REPETITION_TABLE_MASK;
         }
     }
     return false;
@@ -1550,7 +1804,13 @@ std::optional<PositionSetError> Position::flip() {
     std::getline(ss, token);  // Half and full moves
     f += token;
 
-    return set(f, is_chess960(), st);
+    return set(f, is_chess960());
+}
+
+void Position::copy_state_infos(const Position& other) {
+    std::memcpy(stateInfos, other.stateInfos, sizeof(stateInfos));
+    stateIdx = other.stateIdx;
+    st       = &stateInfos[stateIdx];
 }
 
 

@@ -51,23 +51,6 @@ static inline __m256i pp_idx_epi16(__m256i a, __m256i b) {
 }
 #endif
 
-sf_always_inline IndexType PP_3Wide::make_index(
-  Color perspective, Color color, Square from, Square to, Color pairedColor, Square ksq) {
-    const u8 orientation   = OrientTBL[ksq] ^ (56 * perspective);
-    unsigned from_oriented = u8(from) ^ orientation;
-    unsigned to_oriented   = u8(to) ^ orientation;
-
-    Color color_oriented       = Color(color ^ perspective);
-    Color pairedColor_oriented = Color(pairedColor ^ perspective);
-
-    assert(from_oriented >= SQ_A2 && from_oriented <= SQ_H7);
-    assert(to_oriented >= SQ_A2 && to_oriented <= SQ_H7);
-
-    const IndexType idA = make_pawn_id(color_oriented, Square(from_oriented));
-    const IndexType idB = make_pawn_id(pairedColor_oriented, Square(to_oriented));
-    return pp_idx(idA, idB);
-}
-
 template<usize N>
 static void append_indices_impl(Color perspective,
                                 const Square (&ksq)[N],

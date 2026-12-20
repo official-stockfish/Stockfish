@@ -10,6 +10,9 @@ on:
       - master
       - tools
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -18,7 +21,7 @@ jobs:
   Prerelease:
     if: github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-slim
-    needs: [Matrix, ARMCompilation, UniversalCompilation]
+    needs: [Matrix, ARMCompilation, UniversalCompilation, Sanitizers, Tests, Matetrack, Games, CompilerCheck, MSVC, WASMCompilation, IWYU]
     outputs:
       release_tag: ${{ steps.prerelease_metadata.outputs.release_tag }}
     permissions:
@@ -49,11 +52,13 @@ jobs:
 
       - name: Compute prerelease metadata
         id: prerelease_metadata
+        env:
+          REF_NAME: ${{ github.ref_name }}
         run: |
           COMMIT_SHA=$(git rev-parse HEAD | cut -c 1-8)
           COMMIT_DATE=$(git show -s --date=format:'%Y%m%d' --format=%cd HEAD)
 
-          if [[ "${{ github.ref_name }}" == 'master' && "$CHANGES" == '0' && "$OFFICIAL_RELEASE" == 'false' ]]; then
+          if [[ "$REF_NAME" == 'master' && "$CHANGES" == '0' && "$OFFICIAL_RELEASE" == 'false' ]]; then
             echo "release_name=Stockfish dev-$COMMIT_DATE-$COMMIT_SHA" >> $GITHUB_OUTPUT
             echo "release_tag=stockfish-dev-$COMMIT_DATE-$COMMIT_SHA" >> $GITHUB_OUTPUT
           else
@@ -63,10 +68,13 @@ jobs:
 
       - name: Get commits in this push
         id: recent_commits
+        env:
+          REPOSITORY: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
         run: |
           COMMITS=$(git log \
-            --format="- [\`%h\`](https://github.com/${{ github.repository }}/commit/%H) *%s*" \
-            ${{ github.event.before }}..HEAD)
+            --format="- [\`%h\`](https://github.com/$REPOSITORY/commit/%H) *%s*" \
+            "$BEFORE"..HEAD)
           echo "COMMITS<<EOF" >> $GITHUB_OUTPUT
           echo "$COMMITS" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
@@ -131,45 +139,46 @@ jobs:
   # Testing Jobs
   IWYU:
     name: IWYU
+    needs: [Matrix]
     uses: ./.github/workflows/iwyu.yml
   Sanitizers:
     name: Sanitizers
-    if: ${{ always() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/sanitizers.yml
   Tests:
     name: Tests
-    if: ${{ always() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/tests.yml
   Matetrack:
     name: Matetrack
-    if: ${{ always() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/matetrack.yml
   Games:
     name: Games
-    if: ${{ always() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/games.yml
   CompilerCheck:
     name: Compiler check
-    if: ${{ always() }}
+    needs: [Matrix]
     uses: ./.github/workflows/avx2_compilers.yml
   MSVC:
     name: MSVC
-    if: ${{ always() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/msvc.yml
   WASMCompilation:
     name: WASM compilation
-    if: ${{ always() }}
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/wasm_compilation.yml
   # Release Jobs
   ARMCompilation:
     name: Android builds
-    needs: [Matrix, Sanitizers, Tests, Matetrack, Games, CompilerCheck]
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/arm_compilation.yml
     with:
       matrix: ${{ needs.Matrix.outputs.arm_matrix }}
   UniversalCompilation:
     name: "Universal builds"
-    needs: [Matrix, Sanitizers, Tests, Matetrack, Games, CompilerCheck]
+    needs: [Matrix, CompilerCheck, IWYU]
     uses: ./.github/workflows/universal_compilation.yml
   DevBinaries:
     if: github.repository == 'official-stockfish/Stockfish'

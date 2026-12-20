@@ -57,9 +57,6 @@ class ClippedReLU {
     // Read network parameters
     bool read_parameters(std::istream&) { return true; }
 
-    // Write network parameters
-    bool write_parameters(std::ostream&) const { return true; }
-
     usize get_content_hash() const {
         usize h = 0;
         hash_combine(h, get_hash_value(0));
@@ -165,10 +162,8 @@ class ClippedReLU {
     #endif
 
         for (IndexType i = Start; i < InputDimensions; ++i)
-        {
             output[i] =
               static_cast<OutputType>(std::clamp(input[i] >> WeightScaleBitsLocal, 0, 127));
-        }
     }
 #endif
 };

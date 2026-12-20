@@ -117,13 +117,29 @@ class AccumulatorStack {
                        [[maybe_unused]] AccumulatorCaches& cache,
                        usize                               last_usable_accum) noexcept;
 
+    [[nodiscard]] bool try_hybrid_update(Color                     perspective,
+                                         const Position&           pos,
+                                         const FeatureTransformer& featureTransformer,
+                                         AccumulatorCaches&        cache,
+                                         usize                     idx) noexcept;
+
     [[nodiscard]] usize find_last_usable_accumulator(Color           perspective,
                                                      const Position& pos) const noexcept;
+
+    [[nodiscard]] usize
+    find_last_usable_accumulator(Color perspective, int psqBlock, usize idx) const noexcept;
 
     void forward_update_incremental(Color                     perspective,
                                     const Position&           pos,
                                     const FeatureTransformer& featureTransformer,
                                     const usize               begin) noexcept;
+
+    void forward_update_incremental(Color                     perspective,
+                                    Square                    ksq,
+                                    int                       psqBlock,
+                                    const FeatureTransformer& featureTransformer,
+                                    const usize               begin,
+                                    const usize               end) noexcept;
 
     void backward_update_incremental(Color                     perspective,
                                      const Position&           pos,

@@ -58,7 +58,7 @@ namespace Stockfish::Eval::NNUE::SIMD {
 // On x86 with SSSE3 or better, two int8 weight rows can be widened and summed
 // into int16 lanes with one unpack + one maddubs (against a vector of ones)
 // instead of one sign-extension per row. See apply_feature_pair() in
-// nnue_accumulator.cpp and FeatureTransformer::WideningPairOrder.
+// nnue_accumulator.cpp and FeatureTransformer::permute_weights().
 // Not used on wasm: emscripten emulates maddubs with several instructions.
 #if defined(USE_SSSE3) && !defined(__wasm__)
     #define USE_PAIRED_WIDENING_ADD

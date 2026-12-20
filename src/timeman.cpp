@@ -128,6 +128,7 @@ void TimeManagement::init(Search::LimitsType& limits,
             if (timeAdjust > 0)
                 originalTimeAdjust = timeAdjust;
         }
+            originalTimeAdjust = 0.3272 * std::log10(double(timeLeft) / scaleFactor) - 0.4141;
 
         // Calculate time constants based on current time left.
         double logTimeInSec = std::log10(scaledTime / 1000.0);
