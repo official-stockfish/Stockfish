@@ -295,7 +295,7 @@ struct MoveSorter {
             // Count one sign bit per comparison, including earlier moves tied with v.
             for (int k = 0; k < CHUNKS; ++k)
             {
-                const Vec above = vals[k] > v + Vec(index[k] < i);
+                const Vec above = Vec(vals[k] > v + Vec(index[k] < i));
                 rank += popcount(_mm256_movemask_ps(reinterpret_cast<__m256>(above)));
             }
     #else
