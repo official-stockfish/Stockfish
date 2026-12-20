@@ -214,7 +214,9 @@ inline __m512i convert_pieces_to_pbit(__m512i squares, __m512i pieces) {
 inline u64 find_closest(__m512i pbit) {
     const u64 occupied = non_zero(pbit);
     const u64 o        = occupied | 0x8181818181818181ULL;
-    return (o ^ (o - 0x0303030303030303ULL)) & occupied;
+    // Every occupied bit is set in o, so only bits cleared by the
+    // subtraction can survive. This lets the mask use AND-NOT directly.
+    return occupied & ~(o - 0x0303030303030303ULL);
 }
 
 inline u64 outgoing_threats(Piece pc, __m512i pbit, u64 closest) {
