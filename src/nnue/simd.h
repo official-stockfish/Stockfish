@@ -60,10 +60,7 @@ namespace Stockfish::Eval::NNUE::SIMD {
 // instead of one sign-extension per row. See apply_feature_pair() in
 // nnue_accumulator.cpp and FeatureTransformer::permute_weights().
 // Not used on wasm: emscripten emulates maddubs with several instructions.
-// On AVX2, vpmovsxbw folds a load into the sign extension and lets us
-// process each row directly, avoiding the branches for unpaired rows.
-#if defined(USE_SSSE3) && !defined(__wasm__) \
-  && (!defined(USE_AVX2) || defined(USE_AVX512) || defined(USE_VNNI))
+#if defined(USE_SSSE3) && !defined(__wasm__)
     #define USE_PAIRED_WIDENING_ADD
 #endif
 

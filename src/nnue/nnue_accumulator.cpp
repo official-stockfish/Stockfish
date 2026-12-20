@@ -357,7 +357,6 @@ template<int sign>
 sf_always_inline Tile apply_feature_single([[maybe_unused]] IndexType j, Tile acc, const i8* data) {
     static_assert(sign == +1 || sign == -1);
     [[maybe_unused]] auto* column = reinterpret_cast<const vec_i8_t*>(data);
-    prefetch_next_tile(data);
     #ifdef USE_NEON
     UNROLLED_FOR (IndexType k = 0; k < Tiling::NumRegs; k += 2)
     {
@@ -389,8 +388,9 @@ sf_always_inline Tile apply_feature_single([[maybe_unused]] IndexType j, Tile ac
         }
     }
     #elif defined(USE_PAIRED_WIDENING_ADD) \
-      || (defined(USE_SSE2) && !defined(USE_AVX2) && !defined(__wasm__) && !defined(__VSX__))
+      || (defined(USE_SSE2) && !defined(__wasm__) && !defined(__VSX__))
     static_assert(Tiling::NumRegs % 2 == 0);
+    prefetch_next_tile(data);
     const vec_t zero = vec_zero();
     UNROLLED_FOR (IndexType k = 0; k < Tiling::NumRegs; k += 2)
     {
@@ -587,24 +587,13 @@ sf_always_inline Tile apply_combined_features(IndexType                         
                                               const PsqAdded&                    psqAdded,
                                               const ThreatFeatureSet::IndexList& thrAdded,
                                               const FeatureTransformer&          ft,
-                                              [[maybe_unused]] const WeightType* psqBase) {
-#if defined(USE_AVX2) && !defined(USE_PAIRED_WIDENING_ADD)
-    // Keep the fixed piece-square updates together before the two variable-length loops.
-    for (const auto* row : psqRemoved)
-        acc = apply_feature_single<-1>(j, acc, row + j);
-    for (const auto* row : psqAdded)
-        acc = apply_feature_single<+1>(j, acc, row + j);
-
-    acc = apply_threat_features<-1>(j, acc, thrRemoved, ft);
-    return apply_threat_features<+1>(j, acc, thrAdded, ft);
-#else
+                                              const WeightType*                  psqBase) {
     const i8 *oddRemoved, *oddAdded;
     acc = apply_features_but_odd<-1>(j, acc, psqRemoved, thrRemoved.begin(), thrRemoved.ssize(), ft,
                                      psqBase, oddRemoved);
     acc = apply_features_but_odd<+1>(j, acc, psqAdded, thrAdded.begin(), thrAdded.ssize(), ft,
                                      psqBase, oddAdded);
     return apply_odd_features(j, acc, oddRemoved, oddAdded);
-#endif
 }
 
 template<int RemovedCount, int AddedCount>
