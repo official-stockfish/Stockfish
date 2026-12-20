@@ -285,9 +285,9 @@ void Engine::verify_network() const {
     }
 }
 
-std::unique_ptr<Eval::NNUE::Network> Engine::get_default_network() {
+LargePagePtr<Eval::NNUE::Network> Engine::get_default_network() {
 
-    auto network_ = std::make_unique<NN::Network>();
+    auto network_ = make_unique_large_page<NN::Network>();
 
     network_->load(binaryDirectory, std::filesystem::path{}, networkFile);
 
