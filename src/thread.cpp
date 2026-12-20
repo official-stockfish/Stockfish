@@ -36,7 +36,7 @@
 #include "movegen.h"
 #include "position.h"
 #include "search.h"
-#include "syzygy/tbprobe.h"
+#include "tablebases.h"
 #include "timeman.h"
 #include "types.h"
 #include "uci.h"
@@ -314,7 +314,11 @@ void ThreadPool::start_thinking(const OptionsMap&  options,
         for (const auto& m : MoveList<ALL>(pos))
             rootMoves.emplace_back(m);
 
-    Tablebases::Config tbConfig = Tablebases::rank_root_moves(options, pos, rootMoves);
+    // Root probing runs outside time management, which Move Overhead covers badly
+    // when it exceeds the increment: under 500 ms left the tables are left alone.
+    const bool tbTime = !limits.use_time_management() || limits.time[pos.side_to_move()] >= 500;
+    const Tablebases::Config tbConfig =
+      tbTime ? Tablebases::rank_root_moves(options, pos, rootMoves) : Tablebases::Config{};
 
     for (auto&& th : threads)
     {
