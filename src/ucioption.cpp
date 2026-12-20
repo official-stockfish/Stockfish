@@ -110,13 +110,6 @@ Option::Option(int v, int minv, int maxv, OnChange f) :
     defaultValue = currentValue = std::to_string(v);
 }
 
-Option::Option(const char* v, const char* cur, OnChange f) :
-    type("combo"),
-    on_change(std::move(f)) {
-    defaultValue = v;
-    currentValue = cur;
-}
-
 Option::operator int() const {
     assert(type == "check" || type == "spin");
     return type == "spin" ? std::stoi(currentValue) : currentValue == "true";
@@ -126,13 +119,6 @@ Option::operator std::string() const {
     assert(type == "string");
     return currentValue;
 }
-
-bool Option::operator==(const char* s) const {
-    assert(type == "combo");
-    return !CaseInsensitiveLess()(currentValue, s) && !CaseInsensitiveLess()(s, currentValue);
-}
-
-bool Option::operator!=(const char* s) const { return !(*this == s); }
 
 static bool value_in_range(const std::string& v, int min, int max) {
     if (v.empty())
@@ -156,17 +142,6 @@ Option& Option::operator=(const std::string& v) {
         || (type == "check" && v != "true" && v != "false")
         || (type == "spin" && !value_in_range(v, min, max)))
         return *this;
-
-    if (type == "combo")
-    {
-        OptionsMap         comboMap;  // To have case insensitive compare
-        std::string        token;
-        std::istringstream ss(defaultValue);
-        while (ss >> token)
-            comboMap.add(token, Option());
-        if (!comboMap.count(v) || v == "var")
-            return *this;
-    }
 
     if (type == "string")
         currentValue = v == "<empty>" ? "" : v;
@@ -192,7 +167,7 @@ std::ostream& operator<<(std::ostream& os, const OptionsMap& om) {
                 const Option& o = it.second;
                 os << "\noption name " << it.first << " type " << o.type;
 
-                if (o.type == "check" || o.type == "combo")
+                if (o.type == "check")
                     os << " default " << o.defaultValue;
 
                 else if (o.type == "string")
