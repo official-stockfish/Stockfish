@@ -36,10 +36,11 @@ enum GenType {
 };
 
 struct ExtMove: public Move {
-    int value;
+    i16 value;
 
     void operator=(Move m) { data = m.raw(); }
 
+    u32 as_u32() const { return (static_cast<u32>(value) << 16) | raw(); }
     // Inhibit unwanted implicit conversions to Move
     // with an ambiguity that yields to a compile error.
     operator float() const = delete;
