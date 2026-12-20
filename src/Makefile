@@ -705,7 +705,11 @@ endif
 ### 3.3 Optimization
 ifeq ($(optimize),yes)
 
-	CXXFLAGS += -O3 -funroll-loops -fno-stack-protector
+	CXXFLAGS += -O3 -fno-stack-protector
+	# AVX512ICL already explicitly unrolls the fixed-size NNUE kernels.
+	ifneq ($(comp)-$(avx512icl),gcc-yes)
+		CXXFLAGS += -funroll-loops
+	endif
 
 	ifeq ($(comp),gcc)
 		ifeq ($(OS), Android)
