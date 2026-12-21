@@ -56,6 +56,7 @@ class Network {
     Network& operator=(Network&& other)      = default;
 
     static void export_embedded(const std::optional<std::filesystem::path>& filename);
+    static bool has_embedded();
 
     void load(const std::filesystem::path& rootDirectory,
               std::filesystem::path        evalfilePath,

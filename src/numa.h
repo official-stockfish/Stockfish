@@ -29,6 +29,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <set>
 #include <string>
 #include <thread>
@@ -1484,6 +1485,10 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
    public:
     using ReplicatorFuncType = std::function<T(const T&)>;
 
+    // Leaves the object empty: it must be assigned or constructed in place before use.
+    LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx) :
+        NumaReplicatedBase(ctx) {}
+
     LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx, LargePagePtr<T>&& source) :
         NumaReplicatedBase(ctx) {
         prepare_replicate_from(std::move(source));
@@ -1534,6 +1539,20 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
         return status;
     }
 
+    // Constructs the object in memory that is shared under the given identifier instead of
+    // under a hash of the content, and calls init to fill it in. This needs neither a temporary
+    // copy nor its hash, and init is not even called if another process shares the object
+    // already. Returns whether the object is available, as init may fail.
+    template<typename InitFunc>
+    bool construct_in_place(usize contentId, InitFunc&& init) {
+        prepare_replicate([contentId, &init](usize discriminator) {
+            return SystemWideSharedConstant<T>(contentId, discriminator,
+                                               [&init](T* mem) { return init(*new (mem) T); });
+        });
+
+        return instances[0] != nullptr;
+    }
+
     template<typename FuncT>
     void modify_and_replicate(FuncT&& f) {
         auto source = make_unique_large_page<T>(*instances[0]);
@@ -1582,20 +1601,27 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     }
 
     void prepare_replicate_from(LargePagePtr<T>&& source) {
+        // Note that we cannot move here as we need to reallocate the data
+        // on the correct NUMA node.
+        // Even in the case of a single NUMA node we have to copy since it's shared memory.
+        prepare_replicate([&source](usize discriminator) {
+            return SystemWideSharedConstant<T>(*source, discriminator);
+        });
+    }
+
+    // makeFirst creates the first instance, given its discriminator.
+    template<typename MakeFunc>
+    void prepare_replicate(MakeFunc&& makeFirst) {
         instances.clear();
 
         const NumaConfig& cfg = get_numa_config();
         // We just need to make sure the first instance is there.
-        // Note that we cannot move here as we need to reallocate the data
-        // on the correct NUMA node.
-        // Even in the case of a single NUMA node we have to copy since it's shared memory.
         if (cfg.requires_memory_replication())
         {
             assert(cfg.num_numa_nodes() > 0);
 
-            cfg.execute_on_numa_node(0, [this, &source]() {
-                instances.emplace_back(SystemWideSharedConstant<T>(*source, get_discriminator(0)));
-            });
+            cfg.execute_on_numa_node(
+              0, [this, &makeFirst]() { instances.emplace_back(makeFirst(get_discriminator(0))); });
 
             // Prepare others for lazy init.
             instances.resize(cfg.num_numa_nodes());
@@ -1603,7 +1629,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
         else
         {
             assert(cfg.num_numa_nodes() == 1);
-            instances.emplace_back(SystemWideSharedConstant<T>(*source, get_discriminator(0)));
+            instances.emplace_back(makeFirst(get_discriminator(0)));
         }
     }
 };

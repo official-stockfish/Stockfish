@@ -96,6 +96,7 @@ class Engine {
     // network related
 
     void                              verify_network() const;
+    void                              load_default_network();
     LargePagePtr<Eval::NNUE::Network> get_default_network();
     void                              load_network(const std::filesystem::path& file);
     void save_network(const std::optional<std::filesystem::path>& file);

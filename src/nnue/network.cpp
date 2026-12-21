@@ -100,6 +100,8 @@ void Network::export_embedded([[maybe_unused]] const std::optional<fs::path>& fi
     sync_cout << "No embedded network to export" << sync_endl;
 }
 
+bool Network::has_embedded() { return gEmbeddedNNUESize > 1; }
+
 void Network::load(const fs::path& rootDirectory, fs::path evalfilePath, EvalFile& evalFile) {
 #if defined(DEFAULT_NNUE_DIRECTORY)
     std::vector<fs::path> dirs = {fs::path{}, rootDirectory,

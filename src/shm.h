@@ -146,6 +146,60 @@ inline std::string getExecutablePathHash() {
     return std::string(executable_path, path_length);
 }
 
+// Identifies the file of the running executable by its path, file identifier, size and
+// modification time. Unlike the path alone, this tells apart an executable that has been
+// replaced by another build while a process of the previous build is still running.
+// Returns nothing if the file cannot be identified. Without shared memory there are no
+// other processes to tell apart, so the path is enough then.
+inline std::optional<usize> getExecutableFileHash() {
+    const std::string path = getExecutablePathHash();
+    usize             h    = static_cast<usize>(hash_string(path));
+
+#if defined(_WIN32)
+    if (path.empty())
+        return std::nullopt;
+
+    // Querying the file information requires no access rights
+    HANDLE file =
+      CreateFileA(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return std::nullopt;
+
+    BY_HANDLE_FILE_INFORMATION info;
+    const bool                 ok = GetFileInformationByHandle(file, &info);
+    CloseHandle(file);
+    if (!ok)
+        return std::nullopt;
+
+    hash_combine(h, info.dwVolumeSerialNumber);
+    hash_combine(h, info.nFileIndexHigh);
+    hash_combine(h, info.nFileIndexLow);
+    hash_combine(h, info.nFileSizeHigh);
+    hash_combine(h, info.nFileSizeLow);
+    hash_combine(h, info.ftLastWriteTime.dwHighDateTime);
+    hash_combine(h, info.ftLastWriteTime.dwLowDateTime);
+
+#elif defined(USE_UNIX_SHM)
+    struct stat st;
+    #if defined(__linux__)
+    // Unlike the path, this still refers to our file after it has been replaced.
+    if (path.empty() || stat("/proc/self/exe", &st) != 0)
+    #else
+    if (path.empty() || stat(path.c_str(), &st) != 0)
+    #endif
+        return std::nullopt;
+
+    hash_combine(h, static_cast<u64>(st.st_dev));
+    hash_combine(h, static_cast<u64>(st.st_ino));
+    hash_combine(h, static_cast<u64>(st.st_size));
+    hash_combine(h, static_cast<u64>(st.st_mtime));
+
+#endif
+
+    return h;
+}
+
 enum class SystemWideSharedConstantAllocationStatus {
     NoAllocation,
     LocalMemory,
@@ -199,10 +253,11 @@ class SharedMemoryBackend {
     SharedMemoryBackend() :
         status(Status::NotInitialized) {}
 
-    SharedMemoryBackend(const std::string& shm_name, const T& value) :
+    template<typename InitFunc>
+    SharedMemoryBackend(const std::string& shm_name, InitFunc&& init) :
         status(Status::NotInitialized) {
 
-        initialize(shm_name, value);
+        initialize(shm_name, std::forward<InitFunc>(init));
     }
 
     bool is_valid() const { return status == Status::Success; }
@@ -269,7 +324,8 @@ class SharedMemoryBackend {
     }
 
    private:
-    void initialize(const std::string& shm_name, const T& value) {
+    template<typename InitFunc>
+    void initialize(const std::string& shm_name, InitFunc&& init) {
         const usize total_size = sizeof(T) + sizeof(IS_INITIALIZED_VALUE);
 
         // Try allocating with large pages first.
@@ -347,12 +403,11 @@ class SharedMemoryBackend {
           std::launder(reinterpret_cast<DWORD*>(reinterpret_cast<char*>(pMap) + sizeof(T)));
         T* object = std::launder(reinterpret_cast<T*>(pMap));
 
-        if (*is_initialized != IS_INITIALIZED_VALUE)
-        {
-            // First time initialization, message for debug purposes
-            new (object) T{value};
+        // First time initialization, unless another process has done it already
+        if (*is_initialized != IS_INITIALIZED_VALUE && init(object))
             *is_initialized = IS_INITIALIZED_VALUE;
-        }
+
+        const bool initialized = *is_initialized == IS_INITIALIZED_VALUE;
 
         BOOL release_result = ReleaseMutex(hMutex);
         CloseHandle(hMutex);
@@ -362,6 +417,12 @@ class SharedMemoryBackend {
             const DWORD err    = GetLastError();
             last_error_message = GetLastErrorAsString(err);
             status             = Status::MutexReleaseError;
+            cleanup();
+            return;
+        }
+
+        if (!initialized)
+        {
             cleanup();
             return;
         }
@@ -395,8 +456,9 @@ class SharedMemoryBackend {
    public:
     SharedMemoryBackend() = default;
 
-    SharedMemoryBackend(const std::string& shm_name, const T& value) :
-        shm1(shm::create_shared<T>(shm_name, value)) {}
+    template<typename InitFunc>
+    SharedMemoryBackend(const std::string& shm_name, InitFunc&& init) :
+        shm1(shm::create_shared<T>(shm_name, std::forward<InitFunc>(init))) {}
 
     void* get() const {
         const T* ptr = &shm1->get();
@@ -437,8 +499,8 @@ class SharedMemoryBackend {
    public:
     SharedMemoryBackend() = default;
 
-    SharedMemoryBackend([[maybe_unused]] const std::string& shm_name,
-                        [[maybe_unused]] const T&           value) {}
+    template<typename InitFunc>
+    SharedMemoryBackend(const std::string&, InitFunc&&) {}
 
     void* get() const { return nullptr; }
 
@@ -457,8 +519,17 @@ template<typename T>
 struct SharedMemoryBackendFallback {
     SharedMemoryBackendFallback() = default;
 
-    SharedMemoryBackendFallback(const std::string&, const T& value) :
-        fallback_object(make_unique_large_page<T>(value)) {}
+    template<typename InitFunc>
+    SharedMemoryBackendFallback(const std::string&, InitFunc&& init) {
+        void* mem = aligned_large_pages_alloc(sizeof(T));
+        if (mem == nullptr)
+            report_failed_allocation(sizeof(T));
+
+        if (init(static_cast<T*>(mem)))
+            fallback_object.reset(static_cast<T*>(mem));
+        else
+            aligned_large_pages_free(mem);
+    }
 
     void* get() const { return fallback_object.get(); }
 
@@ -511,12 +582,21 @@ struct SystemWideSharedConstant {
 
     // Content is addressed by its hash. An additional discriminator can be added to account for differences
     // that are not present in the content, for example NUMA node allocation.
-    SystemWideSharedConstant(const T& value, usize discriminator = 0) {
-        usize content_hash    = std::hash<T>{}(value);
+    SystemWideSharedConstant(const T& value, usize discriminator = 0) :
+        SystemWideSharedConstant(std::hash<T>{}(value), discriminator, [&value](T* mem) {
+            new (mem) T{value};
+            return true;
+        }) {}
+
+    // Content is addressed by the given identifier instead, so it does not have to exist yet.
+    // If no other process shares it already, init is called to construct it in place, and
+    // returns whether it succeeded. If it did not, the constant is left empty.
+    template<typename InitFunc>
+    SystemWideSharedConstant(usize content_id, usize discriminator, InitFunc&& init) {
         usize executable_hash = hash_string(getExecutablePathHash());
 
         char buf[1024];
-        std::snprintf(buf, sizeof(buf), "Local\\sf_%zu$%zu$%zu", content_hash, executable_hash,
+        std::snprintf(buf, sizeof(buf), "Local\\sf_%zu$%zu$%zu", content_id, executable_hash,
                       discriminator);
         std::string shm_name = buf;
 
@@ -527,7 +607,7 @@ struct SystemWideSharedConstant {
         assert(shm_name.size() <= NAME_MAX);
 #endif
 
-        SharedMemoryBackend<T> shm_backend(shm_name, value);
+        SharedMemoryBackend<T> shm_backend(shm_name, init);
 
         if (shm_backend.is_valid())
         {
@@ -535,7 +615,7 @@ struct SystemWideSharedConstant {
         }
         else
         {
-            backend = SharedMemoryBackendFallback<T>(shm_name, value);
+            backend = SharedMemoryBackendFallback<T>(shm_name, init);
         }
     }
 

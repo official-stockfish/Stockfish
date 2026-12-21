@@ -60,7 +60,9 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     numaContext(NumaConfig::from_system(DefaultNumaPolicy)),
     threads(),
     networkFile{std::nullopt},
-    network(numaContext, get_default_network()) {
+    network(numaContext) {
+
+    load_default_network();
 
     pos.set(StartFEN, false);
 
@@ -283,6 +285,36 @@ void Engine::verify_network() const {
 
         onVerifyNetwork(message);
     }
+}
+
+void Engine::load_default_network() {
+    // The embedded network is determined by the executable. So if the executable can be
+    // identified, the network is shared under that identity instead of under a hash of
+    // its content. That allows loading it straight into the shared memory, and not loading
+    // it at all if another process shares it already.
+    if (auto id = getExecutableFileHash(); id && NN::Network::has_embedded())
+    {
+        // The name of the network is derived from its content, so a different network is
+        // never shared, even if the executable is mistaken for another one.
+        hash_combine(*id, hash_string(EvalFileDefaultName));
+
+#if defined(ARCH)
+        // A universal binary holds several architectures, which store the network differently.
+        hash_combine(*id, hash_string(stringify(ARCH)));
+#endif
+
+        if (network.construct_in_place(*id, [](NN::Network& net) {
+                NN::EvalFile file;
+                net.load_internal(file);
+                return file.current.has_value();
+            }))
+        {
+            networkFile.current = networkFile.defaultName;
+            return;
+        }
+    }
+
+    network = get_default_network();
 }
 
 LargePagePtr<Eval::NNUE::Network> Engine::get_default_network() {
