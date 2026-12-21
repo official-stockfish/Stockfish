@@ -60,9 +60,7 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     numaContext(NumaConfig::from_system(DefaultNumaPolicy)),
     threads(),
     networkFile{std::nullopt},
-    network(numaContext) {
-
-    load_default_network();
+    network(load_default_network()) {
 
     pos.set(StartFEN, false);
 
@@ -287,7 +285,7 @@ void Engine::verify_network() const {
     }
 }
 
-void Engine::load_default_network() {
+LazyNumaReplicatedSystemWide<NN::Network> Engine::load_default_network() {
     // The embedded network is determined by the executable, which the shared memory
     // is specific to. So the network is shared under its name and the engine version
     // instead of under a hash of its content. That allows loading it straight into the
@@ -304,18 +302,20 @@ void Engine::load_default_network() {
         hash_combine(id, hash_string(stringify(ARCH)));
 #endif
 
-        if (network.construct_in_place(id, [](NN::Network& net) {
-                NN::EvalFile file;
-                net.load_internal(file);
-                return file.current.has_value();
-            }))
+        LazyNumaReplicatedSystemWide<NN::Network> embedded(numaContext, id, [](NN::Network& net) {
+            NN::EvalFile file;
+            net.load_internal(file);
+            return file.current.has_value();
+        });
+
+        if (embedded.has_value())
         {
             networkFile.current = networkFile.defaultName;
-            return;
+            return embedded;
         }
     }
 
-    network = get_default_network();
+    return {numaContext, get_default_network()};
 }
 
 LargePagePtr<Eval::NNUE::Network> Engine::get_default_network() {

@@ -1485,13 +1485,18 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
    public:
     using ReplicatorFuncType = std::function<T(const T&)>;
 
-    // Leaves the object empty: it must be assigned or constructed in place before use.
-    explicit LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx) :
-        NumaReplicatedBase(ctx) {}
-
     LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx, LargePagePtr<T>&& source) :
         NumaReplicatedBase(ctx) {
         prepare_replicate_from(std::move(source));
+    }
+
+    // Constructs the object in memory that is shared under the given identifier instead of
+    // under a hash of the content, and calls init to fill it in if necessary. As init may
+    // fail, has_value tells whether the object is available.
+    template<typename InitFunc>
+    LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx, usize id, InitFunc&& init) :
+        NumaReplicatedBase(ctx) {
+        prepare_replicate(id, [&init](T* mem) { return init(*new (mem) T); });
     }
 
     LazyNumaReplicatedSystemWide(const LazyNumaReplicatedSystemWide&) = delete;
@@ -1527,6 +1532,8 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
 
     const T* operator->() const { return &*instances[0]; }
 
+    bool has_value() const { return instances[0] != nullptr; }
+
     std::vector<std::pair<SystemWideSharedConstantAllocationStatus, std::optional<std::string>>>
     get_status_and_errors() const {
         std::vector<std::pair<SystemWideSharedConstantAllocationStatus, std::optional<std::string>>>
@@ -1539,16 +1546,6 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
         }
 
         return status;
-    }
-
-    // Constructs the object in memory that is shared under the given identifier instead of
-    // under a hash of the content, and calls init to fill it in if necessary. Returns whether
-    // the object is available, as init may fail.
-    template<typename InitFunc>
-    bool construct_in_place(usize id, InitFunc&& init) {
-        prepare_replicate(id, [&init](T* mem) { return init(*new (mem) T); });
-
-        return instances[0] != nullptr;
     }
 
     template<typename FuncT>
