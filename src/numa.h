@@ -1540,9 +1540,8 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     }
 
     // Constructs the object in memory that is shared under the given identifier instead of
-    // under a hash of the content, and calls init to fill it in. This needs neither a temporary
-    // copy nor its hash, and init is not even called if another process shares the object
-    // already. Returns whether the object is available, as init may fail.
+    // under a hash of the content, and calls init to fill it in if necessary. Returns whether
+    // the object is available, as init may fail.
     template<typename InitFunc>
     bool construct_in_place(usize contentId, InitFunc&& init) {
         prepare_replicate([contentId, &init](usize discriminator) {

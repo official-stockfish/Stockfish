@@ -146,60 +146,6 @@ inline std::string getExecutablePathHash() {
     return std::string(executable_path, path_length);
 }
 
-// Identifies the file of the running executable by its path, file identifier, size and
-// modification time. Unlike the path alone, this tells apart an executable that has been
-// replaced by another build while a process of the previous build is still running.
-// Returns nothing if the file cannot be identified. Without shared memory there are no
-// other processes to tell apart, so the path is enough then.
-inline std::optional<usize> getExecutableFileHash() {
-    const std::string path = getExecutablePathHash();
-    usize             h    = static_cast<usize>(hash_string(path));
-
-#if defined(_WIN32)
-    if (path.empty())
-        return std::nullopt;
-
-    // Querying the file information requires no access rights
-    HANDLE file =
-      CreateFileA(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                  OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return std::nullopt;
-
-    BY_HANDLE_FILE_INFORMATION info;
-    const bool                 ok = GetFileInformationByHandle(file, &info);
-    CloseHandle(file);
-    if (!ok)
-        return std::nullopt;
-
-    hash_combine(h, info.dwVolumeSerialNumber);
-    hash_combine(h, info.nFileIndexHigh);
-    hash_combine(h, info.nFileIndexLow);
-    hash_combine(h, info.nFileSizeHigh);
-    hash_combine(h, info.nFileSizeLow);
-    hash_combine(h, info.ftLastWriteTime.dwHighDateTime);
-    hash_combine(h, info.ftLastWriteTime.dwLowDateTime);
-
-#elif defined(USE_UNIX_SHM)
-    struct stat st;
-    #if defined(__linux__)
-    // Unlike the path, this still refers to our file after it has been replaced.
-    if (path.empty() || stat("/proc/self/exe", &st) != 0)
-    #else
-    if (path.empty() || stat(path.c_str(), &st) != 0)
-    #endif
-        return std::nullopt;
-
-    hash_combine(h, static_cast<u64>(st.st_dev));
-    hash_combine(h, static_cast<u64>(st.st_ino));
-    hash_combine(h, static_cast<u64>(st.st_size));
-    hash_combine(h, static_cast<u64>(st.st_mtime));
-
-#endif
-
-    return h;
-}
-
 enum class SystemWideSharedConstantAllocationStatus {
     NoAllocation,
     LocalMemory,

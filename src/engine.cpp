@@ -288,22 +288,20 @@ void Engine::verify_network() const {
 }
 
 void Engine::load_default_network() {
-    // The embedded network is determined by the executable. So if the executable can be
-    // identified, the network is shared under that identity instead of under a hash of
-    // its content. That allows loading it straight into the shared memory, and not loading
-    // it at all if another process shares it already.
-    if (auto id = getExecutableFileHash(); id && NN::Network::has_embedded())
+    // The embedded network is determined by the executable, which the shared memory
+    // is specific to. So the network is shared under its name instead of under a hash
+    // of its content. That allows loading it straight into the shared memory, and not
+    // loading it at all if another process shares it already.
+    if (NN::Network::has_embedded())
     {
-        // The name of the network is derived from its content, so a different network is
-        // never shared, even if the executable is mistaken for another one.
-        hash_combine(*id, hash_string(EvalFileDefaultName));
+        usize id = hash_string(EvalFileDefaultName);
 
 #if defined(ARCH)
         // A universal binary holds several architectures, which store the network differently.
-        hash_combine(*id, hash_string(stringify(ARCH)));
+        hash_combine(id, hash_string(stringify(ARCH)));
 #endif
 
-        if (network.construct_in_place(*id, [](NN::Network& net) {
+        if (network.construct_in_place(id, [](NN::Network& net) {
                 NN::EvalFile file;
                 net.load_internal(file);
                 return file.current.has_value();
