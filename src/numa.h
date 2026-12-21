@@ -1486,7 +1486,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     using ReplicatorFuncType = std::function<T(const T&)>;
 
     // Leaves the object empty: it must be assigned or constructed in place before use.
-    LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx) :
+    explicit LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx) :
         NumaReplicatedBase(ctx) {}
 
     LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx, LargePagePtr<T>&& source) :
