@@ -53,8 +53,8 @@ void OptionsMap::setoption(std::istringstream& is) {
     while (is >> token)
         value += (value.empty() ? "" : " ") + token;
 
-    if (options_map.count(name))
-        options_map[name] = value;
+    if (const auto it = options_map.find(name); it != options_map.end())
+        it->second = value;
     else
         sync_cout << "No such option: " << name << sync_endl;
 }
