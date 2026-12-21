@@ -525,18 +525,10 @@ struct SystemWideSharedConstant {
 
     SystemWideSharedConstant() = default;
 
-
-    // Content is addressed by its hash. An additional discriminator can be added to account for differences
-    // that are not present in the content, for example NUMA node allocation.
-    SystemWideSharedConstant(const T& value, usize discriminator = 0) :
-        SystemWideSharedConstant(std::hash<T>{}(value), discriminator, [&value](T* mem) {
-            new (mem) T{value};
-            return true;
-        }) {}
-
-    // Content is addressed by the given identifier instead, so it does not have to exist yet.
-    // If no other process shares it already, init is called to construct it in place, and
-    // returns whether it succeeded. If it did not, the constant is left empty.
+    // Content is addressed by an identifier, for example its hash. An additional discriminator can be added to
+    // account for differences that are not present in the content, for example NUMA node allocation.
+    // If no other process shares the content already, init is called to construct it in place, and returns
+    // whether it succeeded. If it did not, the constant is left empty.
     template<typename InitFunc>
     SystemWideSharedConstant(usize content_id, usize discriminator, InitFunc&& init) {
         usize executable_hash = hash_string(getExecutablePathHash());
