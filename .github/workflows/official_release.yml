@@ -128,9 +128,9 @@ jobs:
       require_signing: ${{ github.repository == 'official-stockfish/Stockfish' }}
     secrets:
       APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
-      KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
+      APK_KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+      APK_KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+      APK_KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
 
   OfficialBinaries:
     if: github.repository == 'official-stockfish/Stockfish'

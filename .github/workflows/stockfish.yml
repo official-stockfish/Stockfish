@@ -196,9 +196,9 @@ jobs:
     secrets:
       # Release-sign only after merging to master; other builds use a debug signature.
       APK_SIGNING_KEY: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.APK_SIGNING_KEY || '' }}
-      KEYSTORE_PASSWORD: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.APK_KEYSTORE_PASSWORD || '' }}
-      KEY_ALIAS: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.APK_KEY_ALIAS || '' }}
-      KEY_PASSWORD: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.APK_KEY_PASSWORD || '' }}
+      APK_KEYSTORE_PASSWORD: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.APK_KEYSTORE_PASSWORD || '' }}
+      APK_KEY_ALIAS: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.APK_KEY_ALIAS || '' }}
+      APK_KEY_PASSWORD: ${{ github.repository == 'official-stockfish/Stockfish' && github.event_name == 'push' && github.ref == 'refs/heads/master' && secrets.APK_KEY_PASSWORD || '' }}
   UniversalCompilation:
     name: "Universal builds"
     needs: [Matrix, CompilerCheck, IWYU]
