@@ -21,16 +21,16 @@ on:
         type: boolean
         default: false
     secrets:
-      SIGNING_KEY:
+      APK_SIGNING_KEY:
         description: "Base64 encoded keystore file"
         required: false
-      KEYSTORE_PASSWORD:
+      APK_KEYSTORE_PASSWORD:
         description: "Keystore password"
         required: false
-      KEY_ALIAS:
+      APK_KEY_ALIAS:
         description: "Signing key alias"
         required: false
-      KEY_PASSWORD:
+      APK_KEY_PASSWORD:
         description: "Signing key password"
         required: false
 
@@ -107,15 +107,15 @@ jobs:
       - name: Configure signing
         id: signing
         env:
-          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEY }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.APK_SIGNING_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
           REQUIRE_SIGNING: ${{ inputs.require_signing }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ] || [ -n "$KEYSTORE_PASSWORD" ] || [ -n "$KEY_ALIAS" ] || [ -n "$KEY_PASSWORD" ]; then
             if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
-              echo "::error::Incomplete signing configuration: SIGNING_KEY, KEYSTORE_PASSWORD, KEY_ALIAS, and KEY_PASSWORD must all be set together."
+              echo "::error::Incomplete signing configuration: APK_SIGNING_KEY, APK_KEYSTORE_PASSWORD, APK_KEY_ALIAS, and APK_KEY_PASSWORD must all be set together."
               exit 1
             fi
             echo "build_type=release" >> "$GITHUB_OUTPUT"
@@ -151,10 +151,10 @@ jobs:
         if: steps.signing.outputs.build_type == 'release'
         env:
           APK_NAME: ${{ inputs.apk_name }}
-          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEY }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_BASE64: ${{ secrets.APK_SIGNING_KEY }}
+          KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
         run: |
           umask 077
           echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/stockfish.keystore"

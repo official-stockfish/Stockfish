@@ -127,10 +127,10 @@ jobs:
       apk_name: stockfish-android-arm64-universal.apk
       require_signing: ${{ github.repository == 'official-stockfish/Stockfish' }}
     secrets:
-      SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
-      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+      KEYSTORE_PASSWORD: ${{ secrets.APK_KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.APK_KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.APK_KEY_PASSWORD }}
 
   OfficialBinaries:
     if: github.repository == 'official-stockfish/Stockfish'
