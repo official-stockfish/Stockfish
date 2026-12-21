@@ -56,7 +56,15 @@ class Network {
     Network& operator=(Network&& other)      = default;
 
     static void export_embedded(const std::optional<std::filesystem::path>& filename);
-    static bool has_embedded();
+
+    // Whether the default network is embedded in the executable
+    static constexpr bool has_embedded() noexcept {
+#if defined(UNIVERSAL_BINARY) || (!defined(_MSC_VER) && !defined(NNUE_EMBEDDING_OFF))
+        return true;
+#else
+        return false;
+#endif
+    }
 
     void load(const std::filesystem::path& rootDirectory,
               std::filesystem::path        evalfilePath,

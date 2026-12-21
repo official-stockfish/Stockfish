@@ -96,7 +96,6 @@ class Engine {
     // network related
 
     void                              verify_network() const;
-    void                              load_default_network();
     LargePagePtr<Eval::NNUE::Network> get_default_network();
     void                              load_network(const std::filesystem::path& file);
     void save_network(const std::optional<std::filesystem::path>& file);
@@ -120,6 +119,8 @@ class Engine {
     std::string                          thread_binding_information_as_string() const;
 
    private:
+    void load_default_network();
+
     const std::filesystem::path binaryDirectory;
 
     NumaReplicationContext numaContext;
