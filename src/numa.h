@@ -1495,8 +1495,9 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     // fail, has_value tells whether the object is available.
     template<typename InitFunc>
     LazyNumaReplicatedSystemWide(NumaReplicationContext& ctx, usize id, InitFunc&& init) :
-        NumaReplicatedBase(ctx) {
-        prepare_replicate(id, [&init](T* mem) { return init(*new (mem) T); });
+        NumaReplicatedBase(ctx),
+        contentId(id) {
+        prepare_replicate([&init](T* mem) { return init(*new (mem) T); });
     }
 
     LazyNumaReplicatedSystemWide(const LazyNumaReplicatedSystemWide&) = delete;
@@ -1559,7 +1560,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
         // Use the first one as the source. It doesn't matter which one we use,
         // because they all must be identical, but the first one is guaranteed to exist.
         auto source = make_unique_large_page<T>(*instances[0]);
-        prepare_replicate(contentId, copy_of(*source));
+        prepare_replicate(copy_of(*source));
     }
 
    private:
@@ -1608,17 +1609,18 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     }
 
     void prepare_replicate_from(LargePagePtr<T>&& source) {
+        contentId = std::hash<T>{}(*source);
+
         // Note that we cannot move here as we need to reallocate the data
         // on the correct NUMA node.
         // Even in the case of a single NUMA node we have to copy since it's shared memory.
-        prepare_replicate(std::hash<T>{}(*source), copy_of(*source));
+        prepare_replicate(copy_of(*source));
     }
 
-    // Creates the first instance under the given identifier, using init if necessary.
+    // Creates the first instance under contentId, using init if necessary.
     template<typename InitFunc>
-    void prepare_replicate(usize id, InitFunc&& init) {
+    void prepare_replicate(InitFunc&& init) {
         instances.clear();
-        contentId = id;
 
         const NumaConfig& cfg = get_numa_config();
         // We just need to make sure the first instance is there.
