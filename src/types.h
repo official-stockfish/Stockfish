@@ -316,18 +316,11 @@ struct DirtyThreat {
     static constexpr int PcOffset           = 20;
 
     DirtyThreat() { /* don't initialize data */ }
-    DirtyThreat(u32 raw) :
-        data(raw) {}
     DirtyThreat(Piece pc, Piece threatened_pc, Square pc_sq, Square threatened_sq, bool add) :
         data((u32(add) << 31) | (pc << PcOffset) | (threatened_pc << ThreatenedPcOffset)
              | (threatened_sq << ThreatenedSqOffset) | (pc_sq << PcSqOffset)) {}
 
-    Piece  pc() const { return static_cast<Piece>(data >> PcOffset & 0xf); }
-    Piece  threatened_pc() const { return static_cast<Piece>(data >> ThreatenedPcOffset & 0xf); }
-    Square threatened_sq() const { return static_cast<Square>(data >> ThreatenedSqOffset & 0xff); }
-    Square pc_sq() const { return static_cast<Square>(data >> PcSqOffset & 0xff); }
-    bool   add() const { return data >> 31; }
-    u32    raw() const { return data; }
+    u32 raw() const { return data; }
 
    private:
     u32 data;
