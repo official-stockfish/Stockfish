@@ -730,6 +730,16 @@ ifeq ($(optimize),yes)
 		endif
 	endif
 
+	# Most Linux toolchains build position independent executables by default. Without
+	# that, lookup tables are indexed directly, like with -mdynamic-no-pic above.
+	# Android requires PIE.
+	ifeq ($(TARGET_KERNEL)-$(arch),Linux-x86_64)
+		ifeq ($(filter Android,$(OS))$(filter yes,$(target_windows)),)
+			CXXFLAGS += -fno-pie
+			LDFLAGS += -no-pie
+		endif
+	endif
+
 	ifeq ($(comp),clang)
 		clangmajorversion := $(shell $(CXX) -dumpversion 2>/dev/null | cut -f1 -d.)
 		ifeq ($(shell expr $(clangmajorversion) \< 16),1)
@@ -1473,7 +1483,7 @@ UNIVERSAL_FINAL_FLAGS := -fno-exceptions -Os \
 ifeq ($(TARGET_KERNEL),Darwin)
   UNIVERSAL_FINAL_FLAGS += $(mac_target_flags)
 else ifeq ($(TARGET_KERNEL),Linux)
-  UNIVERSAL_FINAL_FLAGS += -static-libstdc++ -static-libgcc
+  UNIVERSAL_FINAL_FLAGS += -static-libstdc++ -static-libgcc $(filter -no-pie,$(LDFLAGS))
   ifeq ($(COMP),ndk)
     UNIVERSAL_FINAL_FLAGS += -static
   else
