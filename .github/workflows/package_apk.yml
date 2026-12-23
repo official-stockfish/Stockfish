@@ -48,7 +48,7 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: dav1312/chessenginesupport-androidlib
-          ref: 27e4680f78f0b26a0847f1ceabca6b5d1de1c410
+          ref: af57b3ce0557a8f3858e2a4d24a32d1b0692ca72
           path: wrapper-repo
           persist-credentials: false
 
