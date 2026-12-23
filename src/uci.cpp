@@ -162,8 +162,12 @@ void UCIEngine::loop() {
             std::optional<std::filesystem::path> file;
             std::string                          filename;
 
-            if (is >> filename)
+            // Read the rest of the line, the path can contain spaces
+            if (std::getline(is >> std::ws, filename))
+            {
+                filename.erase(filename.find_last_not_of(" \t\r") + 1);
                 file = path_from_utf8(filename);
+            }
 
             engine.save_network(file);
         }
