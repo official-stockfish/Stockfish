@@ -1069,7 +1069,7 @@ Value Search::Worker::search(
             if (bound == BOUND_EXACT || (bound == BOUND_LOWER ? tbValue >= beta : tbValue <= alpha))
             {
                 ttWriter.write(posKey, value_to_tt(tbValue, ss->ply), ss->ttPv, bound,
-                               std::min(MAX_PLY - 1, depth + 6), Move::none(), VALUE_NONE,
+                               std::min(MAX_PLY - 1, depth + 6), Move::none(), unadjustedStaticEval,
                                tt.generation());
 
                 return tbValue;
