@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - name: Ubuntu 22.04 GCC
+          - name: Ubuntu 22.04 GCC 16
             os: ubuntu-22.04
             compiler: g++
             comp: gcc
@@ -122,11 +122,18 @@ jobs:
           sudo apt update
           sudo apt install expect valgrind g++-multilib qemu-user-static
 
+      - name: Install GCC 16
+        if: matrix.config.name == 'Ubuntu 22.04 GCC 16'
+        uses: egor-tensin/setup-gcc@a2861a8b8538f49cf2850980acccf6b05a1b2ae4 # v2.0
+        with:
+          version: 16
+          platform: x86
+
       - name: Install NDK
         if: runner.os == 'Linux'
         run: |
           if [ $COMP == ndk ]; then
-            NDKV="27.2.12479018"
+            NDKV="30.0.16248370"
             ANDROID_ROOT=/usr/local/lib/android
             ANDROID_SDK_ROOT=$ANDROID_ROOT/sdk
             SDKMANAGER=$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager
@@ -187,6 +194,12 @@ jobs:
           msystem: ${{ matrix.config.msys_sys }}
           install: mingw-w64-${{ matrix.config.msys_env }} make git expect
 
+      - name: Update GCC
+        if: matrix.config.comp == 'mingw'
+        run: |
+          msys_env=${{ matrix.config.msys_env }}
+          pacman --noconfirm -Sy mingw-w64-$msys_env mingw-w64-$msys_env-libs mingw-w64-${msys_env%-gcc}-zlib mingw-w64-${msys_env%-gcc}-mpc
+
       - name: Download the used network from the fishtest framework
         run: make net
 
@@ -204,6 +217,9 @@ jobs:
               export PATH=${{ env.ANDROID_NDK_BIN }}:$PATH
             fi
             $COMPCXX -v
+            if [ "$COMP" = "mingw" ]; then
+              test "$($COMPCXX -dumpversion | cut -d. -f1)" -ge 16
+            fi
           else
             echo "$COMPCXX -v" > script.sh
             docker run --rm --platform ${{ matrix.config.platform }} -v ${{ github.workspace }}:/app sf_builder
