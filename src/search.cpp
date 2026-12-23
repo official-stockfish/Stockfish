@@ -2185,7 +2185,6 @@ void SearchManager::clear() {
     bestPreviousAverageScore = VALUE_INFINITE;
     previousTimeReduction    = 0.85;
 
-    callsCnt           = 0;
     bestPreviousScore  = VALUE_INFINITE;
     originalTimeAdjust = -1;
     tm.clear();
