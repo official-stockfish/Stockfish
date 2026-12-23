@@ -13,7 +13,7 @@ jobs:
       fail-fast: false
       matrix:
         config:
-          - name: Ubuntu 22.04 GCC
+          - name: Ubuntu 22.04 GCC 16
             os: ubuntu-22.04
             compiler: g++
             comp: gcc
@@ -88,6 +88,11 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Install GCC 16
+        uses: egor-tensin/setup-gcc@a2861a8b8538f49cf2850980acccf6b05a1b2ae4 # v2.0
+        with:
+          version: 16
 
       - name: Restore syzygy test data
         id: cache-syzygy-test

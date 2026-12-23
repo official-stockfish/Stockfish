@@ -1,17 +1,7 @@
 name: "CodeQL"
 
 on:
-  push:
-    branches: ["master"]
-  pull_request:
-    # The branches below must be a subset of the branches above
-    branches: ["master"]
-  schedule:
-    - cron: "17 18 * * 1"
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  workflow_call:
 
 jobs:
   analyze:
@@ -19,6 +9,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       actions: read
+      checks: read
       contents: read
       security-events: write
 
@@ -36,6 +27,11 @@ jobs:
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
+
+      - name: Install GCC 16
+        uses: egor-tensin/setup-gcc@a2861a8b8538f49cf2850980acccf6b05a1b2ae4 # v2.0
+        with:
+          version: 16
 
       # Initializes the CodeQL tools for scanning.
       - name: Initialize CodeQL
@@ -57,3 +53,26 @@ jobs:
         uses: github/codeql-action/analyze@95e58e9a2cdfd71adc6e0353d5c52f41a045d225 # v4.35.2
         with:
           category: "/language:${{matrix.language}}"
+
+      - name: Check code scanning results
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for attempt in {1..60}; do
+            if results=$(gh api "repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha || github.sha }}/check-runs?per_page=100" --paginate --slurp 2>&1); then
+              conclusion=$(jq -r '[.[].check_runs[] | select(.app.name == "GitHub Advanced Security" and .name == "CodeQL")] | sort_by(.completed_at // .started_at) | last.conclusion // empty' <<< "$results")
+              if [[ "$conclusion" == "success" ]]; then
+                echo "Code scanning completed successfully"
+                exit 0
+              elif [[ -n "$conclusion" ]]; then
+                echo "::error::Code scanning completed with conclusion: $conclusion"
+                exit 1
+              fi
+            else
+              echo "::warning::Unable to query Code scanning results: $results"
+            fi
+            sleep 5
+          done
+          echo "::error::Timed out waiting for Code scanning results"
+          exit 1
