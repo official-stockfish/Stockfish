@@ -119,7 +119,7 @@ jobs:
       matrix: ${{ needs.Matrix.outputs.arm_matrix }}
 
   AndroidAPK:
-    needs: [Matrix, ARMCompilation]
+    needs: [Matrix, OfficialReleaseDraft, ARMCompilation]
     uses: ./.github/workflows/package_apk.yml
     with:
       version_name: ${{ inputs.release_title }}
