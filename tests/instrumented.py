@@ -1227,6 +1227,11 @@ class TestInvalidOptions(metaclass=OrderedClassMembers):
         self.stockfish.send_command("setoption name NumaPolicy value zzz")
         self.stockfish.expect("*NumaPolicy: invalid value 'zzz', keeping previous config.*")
 
+    # Consecutive spaces are part of the value, trailing whitespace is not
+    def test_consecutive_spaces_in_value(self):
+        self.stockfish.send_command("setoption name NumaPolicy value a  b \t")
+        self.stockfish.expect("*NumaPolicy: invalid value 'a  b', keeping previous config.*")
+
     def test_numa_malformed_range(self):
         self.stockfish.send_command("setoption name NumaPolicy value 0-")
         self.stockfish.expect("*NumaPolicy: invalid value '0-', keeping previous config.*")
