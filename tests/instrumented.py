@@ -131,6 +131,13 @@ class TestCLI(metaclass=OrderedClassMembers):
         )
         assert self.stockfish.process.returncode == 0
 
+    def test_export_net_path_with_spaces(self):
+        self.stockfish = Stockfish(["export_net", "my  exported net.nnue"], True)
+        assert self.stockfish.process.returncode == 0
+        assert os.path.isfile("my  exported net.nnue")
+        assert not os.path.exists("my")
+        os.remove("my  exported net.nnue")
+
     # verify the generated net equals the base net
 
     def test_network_equals_base(self):
