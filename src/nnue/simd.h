@@ -510,7 +510,7 @@ class SIMDTiling {
 
    public:
     static constexpr int NumRegs =
-      BestRegisterCount<vec_t, WeightType, TransformedFeatureWidth, NumRegistersSIMD>();
+      BestRegisterCount<vec_t, i16, TransformedFeatureWidth, NumRegistersSIMD>();
 
     static constexpr IndexType TileHeight = NumRegs * sizeof(vec_t) / 2;
 
