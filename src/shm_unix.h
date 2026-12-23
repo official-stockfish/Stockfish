@@ -474,7 +474,10 @@ class SharedMemory {
     }
 
    public:
-    [[nodiscard]] bool open(const T& initial_value) noexcept {
+    // If no other process serves the segment yet, it is created and init is called to
+    // construct the object in it. init returns whether it succeeded.
+    template<typename InitFunc>
+    [[nodiscard]] bool open(InitFunc&& init) noexcept {
         if (socket_path_.size() >= sizeof(sockaddr_un::sun_path))
             return false;
 
@@ -543,7 +546,11 @@ class SharedMemory {
 #endif
 
                 // Creator is responsible for initialization
-                *mapped_mem = initial_value;
+                if (!init(mapped_mem))
+                {
+                    munmap(mapped_mem, sizeof(T));
+                    return false;
+                }
             }
 
             mapped_ptr_ = data_ptr_ = mapped_mem;
@@ -587,14 +594,14 @@ class SharedMemory {
     }
 };
 
-template<typename T>
+template<typename T, typename InitFunc>
 [[nodiscard]] std::optional<SharedMemory<T>> create_shared(const std::string& name,
-                                                           const T& initial_value) noexcept {
+                                                           InitFunc&&         init) noexcept {
     auto tempRoot = TempRoot::get_temp_root();
     if (!tempRoot.has_value())
         return std::nullopt;
     SharedMemory<T> shm(name, *tempRoot);
-    if (shm.open(initial_value))
+    if (shm.open(std::forward<InitFunc>(init)))
         return shm;
     return std::nullopt;
 }

@@ -80,9 +80,8 @@ bool read_parameters(std::istream& stream, T& reference) {
 
 }  // namespace Detail
 
-void Network::export_embedded([[maybe_unused]] const std::optional<fs::path>& filename) {
-#if defined(UNIVERSAL_BINARY) || (!defined(_MSC_VER) && !defined(NNUE_EMBEDDING_OFF))
-    if (gEmbeddedNNUESize)
+void Network::export_embedded(const std::optional<fs::path>& filename) {
+    if (has_embedded() && gEmbeddedNNUESize)
     {
         const auto    actualFilename = filename.value_or(EvalFile::defaultName);
         std::ofstream stream(actualFilename, std::ios::binary);
@@ -95,7 +94,6 @@ void Network::export_embedded([[maybe_unused]] const std::optional<fs::path>& fi
                   << sync_endl;
         return;
     }
-#endif
 
     sync_cout << "No embedded network to export" << sync_endl;
 }

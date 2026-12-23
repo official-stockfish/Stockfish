@@ -119,6 +119,8 @@ class Engine {
     std::string                          thread_binding_information_as_string() const;
 
    private:
+    LazyNumaReplicatedSystemWide<Eval::NNUE::Network> load_default_network();
+
     const std::filesystem::path binaryDirectory;
 
     NumaReplicationContext numaContext;

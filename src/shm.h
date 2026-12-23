@@ -199,10 +199,11 @@ class SharedMemoryBackend {
     SharedMemoryBackend() :
         status(Status::NotInitialized) {}
 
-    SharedMemoryBackend(const std::string& shm_name, const T& value) :
+    template<typename InitFunc>
+    SharedMemoryBackend(const std::string& shm_name, InitFunc&& init) :
         status(Status::NotInitialized) {
 
-        initialize(shm_name, value);
+        initialize(shm_name, std::forward<InitFunc>(init));
     }
 
     bool is_valid() const { return status == Status::Success; }
@@ -269,7 +270,8 @@ class SharedMemoryBackend {
     }
 
    private:
-    void initialize(const std::string& shm_name, const T& value) {
+    template<typename InitFunc>
+    void initialize(const std::string& shm_name, InitFunc&& init) {
         const usize total_size = sizeof(T) + sizeof(IS_INITIALIZED_VALUE);
 
         // Try allocating with large pages first.
@@ -347,12 +349,11 @@ class SharedMemoryBackend {
           std::launder(reinterpret_cast<DWORD*>(reinterpret_cast<char*>(pMap) + sizeof(T)));
         T* object = std::launder(reinterpret_cast<T*>(pMap));
 
-        if (*is_initialized != IS_INITIALIZED_VALUE)
-        {
-            // First time initialization, message for debug purposes
-            new (object) T{value};
+        // First time initialization, unless another process has done it already
+        if (*is_initialized != IS_INITIALIZED_VALUE && init(object))
             *is_initialized = IS_INITIALIZED_VALUE;
-        }
+
+        const bool initialized = *is_initialized == IS_INITIALIZED_VALUE;
 
         BOOL release_result = ReleaseMutex(hMutex);
         CloseHandle(hMutex);
@@ -362,6 +363,12 @@ class SharedMemoryBackend {
             const DWORD err    = GetLastError();
             last_error_message = GetLastErrorAsString(err);
             status             = Status::MutexReleaseError;
+            cleanup();
+            return;
+        }
+
+        if (!initialized)
+        {
             cleanup();
             return;
         }
@@ -395,8 +402,9 @@ class SharedMemoryBackend {
    public:
     SharedMemoryBackend() = default;
 
-    SharedMemoryBackend(const std::string& shm_name, const T& value) :
-        shm1(shm::create_shared<T>(shm_name, value)) {}
+    template<typename InitFunc>
+    SharedMemoryBackend(const std::string& shm_name, InitFunc&& init) :
+        shm1(shm::create_shared<T>(shm_name, std::forward<InitFunc>(init))) {}
 
     void* get() const {
         const T* ptr = &shm1->get();
@@ -437,8 +445,8 @@ class SharedMemoryBackend {
    public:
     SharedMemoryBackend() = default;
 
-    SharedMemoryBackend([[maybe_unused]] const std::string& shm_name,
-                        [[maybe_unused]] const T&           value) {}
+    template<typename InitFunc>
+    SharedMemoryBackend(const std::string&, InitFunc&&) {}
 
     void* get() const { return nullptr; }
 
@@ -457,8 +465,17 @@ template<typename T>
 struct SharedMemoryBackendFallback {
     SharedMemoryBackendFallback() = default;
 
-    SharedMemoryBackendFallback(const std::string&, const T& value) :
-        fallback_object(make_unique_large_page<T>(value)) {}
+    template<typename InitFunc>
+    SharedMemoryBackendFallback(const std::string&, InitFunc&& init) {
+        void* mem = aligned_large_pages_alloc(sizeof(T));
+        if (mem == nullptr)
+            report_failed_allocation(sizeof(T));
+
+        if (init(static_cast<T*>(mem)))
+            fallback_object.reset(static_cast<T*>(mem));
+        else
+            aligned_large_pages_free(mem);
+    }
 
     void* get() const { return fallback_object.get(); }
 
@@ -508,15 +525,16 @@ struct SystemWideSharedConstant {
 
     SystemWideSharedConstant() = default;
 
-
-    // Content is addressed by its hash. An additional discriminator can be added to account for differences
-    // that are not present in the content, for example NUMA node allocation.
-    SystemWideSharedConstant(const T& value, usize discriminator = 0) {
-        usize content_hash    = std::hash<T>{}(value);
+    // Content is addressed by an identifier, for example its hash. An additional discriminator can be added to
+    // account for differences that are not present in the content, for example NUMA node allocation.
+    // If no other process shares the content already, init is called to construct it in place, and returns
+    // whether it succeeded. If it did not, the constant is left empty.
+    template<typename InitFunc>
+    SystemWideSharedConstant(usize content_id, usize discriminator, InitFunc&& init) {
         usize executable_hash = hash_string(getExecutablePathHash());
 
         char buf[1024];
-        std::snprintf(buf, sizeof(buf), "Local\\sf_%zu$%zu$%zu", content_hash, executable_hash,
+        std::snprintf(buf, sizeof(buf), "Local\\sf_%zu$%zu$%zu", content_id, executable_hash,
                       discriminator);
         std::string shm_name = buf;
 
@@ -527,7 +545,7 @@ struct SystemWideSharedConstant {
         assert(shm_name.size() <= NAME_MAX);
 #endif
 
-        SharedMemoryBackend<T> shm_backend(shm_name, value);
+        SharedMemoryBackend<T> shm_backend(shm_name, init);
 
         if (shm_backend.is_valid())
         {
@@ -535,7 +553,7 @@ struct SystemWideSharedConstant {
         }
         else
         {
-            backend = SharedMemoryBackendFallback<T>(shm_name, value);
+            backend = SharedMemoryBackendFallback<T>(shm_name, init);
         }
     }
 
