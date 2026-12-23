@@ -575,49 +575,33 @@ struct SystemWideSharedConstant {
     bool operator!=(std::nullptr_t) const noexcept { return get_ptr() != nullptr; }
 
     SystemWideSharedConstantAllocationStatus get_status() const {
-        return std::visit(
-          [](const auto& end) -> SystemWideSharedConstantAllocationStatus {
-              if constexpr (std::is_same_v<std::decay_t<decltype(end)>, std::monostate>)
-              {
-                  return SystemWideSharedConstantAllocationStatus::NoAllocation;
-              }
-              else
-              {
-                  return end.get_status();
-              }
-          },
-          backend);
+        return visit_backend([](const auto& end) { return end.get_status(); },
+                             []() -> SystemWideSharedConstantAllocationStatus {
+                                 return SystemWideSharedConstantAllocationStatus::NoAllocation;
+                             });
     }
 
     std::optional<std::string> get_error_message() const {
+        return visit_backend([](const auto& end) { return end.get_error_message(); },
+                             []() -> std::optional<std::string> { return std::nullopt; });
+    }
+
+   private:
+    template<typename F, typename G>
+    auto visit_backend(F&& f, G&& g) const {
         return std::visit(
-          [](const auto& end) -> std::optional<std::string> {
+          [&](const auto& end) {
               if constexpr (std::is_same_v<std::decay_t<decltype(end)>, std::monostate>)
-              {
-                  return std::nullopt;
-              }
+                  return g();
               else
-              {
-                  return end.get_error_message();
-              }
+                  return f(end);
           },
           backend);
     }
 
-   private:
-    auto get_ptr() const {
-        return std::visit(
-          [](const auto& end) -> void* {
-              if constexpr (std::is_same_v<std::decay_t<decltype(end)>, std::monostate>)
-              {
-                  return nullptr;
-              }
-              else
-              {
-                  return end.get();
-              }
-          },
-          backend);
+    void* get_ptr() const {
+        return visit_backend([](const auto& end) { return end.get(); },
+                             []() -> void* { return nullptr; });
     }
 
     std::variant<std::monostate, SharedMemoryBackend<T>, SharedMemoryBackendFallback<T>> backend;
