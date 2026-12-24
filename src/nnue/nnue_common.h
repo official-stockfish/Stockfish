@@ -93,6 +93,16 @@ constexpr usize MaxSimdWidth = 32;
 // Type of input feature after conversion
 using TransformedFeatureType = u8;
 
+// Start loading a row of feature weights as soon as its index is known. The rows are
+// spread over tables that don't fit in the caches, so the hardware prefetcher can't
+// predict where a row starts, but it follows once the first lines are requested.
+inline void prefetch_row(const i8* weights, IndexType index, IndexType rowSize) {
+    // The index can be out of range, so don't form a pointer into the array
+    const auto row = reinterpret_cast<std::uintptr_t>(weights) + std::uintptr_t(index) * rowSize;
+    for (usize line = 0; line < 4; ++line)
+        prefetch(reinterpret_cast<const void*>(row + line * CacheLineSize));
+}
+
 // Round n up to be a multiple of base
 template<typename IntType>
 constexpr IntType ceil_to_multiple(IntType n, IntType base) {

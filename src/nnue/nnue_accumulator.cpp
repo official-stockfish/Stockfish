@@ -679,6 +679,15 @@ void apply_combined(Color                              perspective,
     }
 }
 
+sf_always_inline void prefetch_psq_rows(const WeightType*               psqWeights,
+                                        const PSQFeatureSet::IndexList& removed,
+                                        const PSQFeatureSet::IndexList& added) {
+    for (const auto index : removed)
+        prefetch_row(psqWeights, index, Dimensions);
+    for (const auto index : added)
+        prefetch_row(psqWeights, index, Dimensions);
+}
+
 template<bool Forward>
 void update_accumulator_incremental(Color                     perspective,
                                     const FeatureTransformer& featureTransformer,
@@ -701,29 +710,33 @@ void update_accumulator_incremental(Color                     perspective,
     const auto& dirtyThreats   = Forward ? target_state.dirtyThreats : computed.dirtyThreats;
     const auto& dirtyPawnPairs = Forward ? target_state.dirtyPawnPairs : computed.dirtyPawnPairs;
 
+    const auto* psqWeights = featureTransformer.psq_weights(psqBlock);
+
     // Used solely for prefetching
     const auto* threatPpBase = &featureTransformer.threatAndPpWeights[0];
     IndexType   pfStride     = FeatureTransformer::OutputDimensions;
 
     if constexpr (Forward)
     {
+        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqRemoved, psqAdded);
+        prefetch_psq_rows(psqWeights, psqRemoved, psqAdded);
         ThreatFeatureSet::append_changed_indices(perspective, ksq, dirtyThreats, thrRemoved,
                                                  thrAdded, threatPpBase, pfStride);
         PairFeatureSet::append_changed_indices(perspective, ksq, dirtyPawnPairs, thrRemoved,
                                                thrAdded, threatPpBase, pfStride);
-        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqRemoved, psqAdded);
     }
     else
     {
+        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqAdded, psqRemoved);
+        prefetch_psq_rows(psqWeights, psqRemoved, psqAdded);
         ThreatFeatureSet::append_changed_indices(perspective, ksq, dirtyThreats, thrAdded,
                                                  thrRemoved, threatPpBase, pfStride);
         PairFeatureSet::append_changed_indices(perspective, ksq, dirtyPawnPairs, thrAdded,
                                                thrRemoved, threatPpBase, pfStride);
-        PSQFeatureSet::append_changed_indices(perspective, ksq, dirtyPiece, psqAdded, psqRemoved);
     }
 
     apply_combined(perspective, featureTransformer, computed, target_state, psqAdded, psqRemoved,
-                   thrAdded, thrRemoved, featureTransformer.psq_weights(psqBlock));
+                   thrAdded, thrRemoved, psqWeights);
 
     target_state.computed[perspective] = true;
 }
@@ -744,8 +757,17 @@ void update_accumulator_incremental_both(const FeatureTransformer& featureTransf
     PSQFeatureSet::IndexList    psq_removed[COLOR_NB], psq_added[COLOR_NB];
     ThreatFeatureSet::IndexList thr_removed[COLOR_NB], thr_added[COLOR_NB];
 
-    const auto* threat_pp_base = &featureTransformer.threatAndPpWeights[0];
-    const auto  pf_stride      = FeatureTransformer::OutputDimensions;
+    const auto* white_psq_weights = featureTransformer.psq_weights(whiteBlock);
+    const auto* black_psq_weights = featureTransformer.psq_weights(blackBlock);
+    const auto* threat_pp_base    = &featureTransformer.threatAndPpWeights[0];
+    const auto  pf_stride         = FeatureTransformer::OutputDimensions;
+
+    PSQFeatureSet::append_changed_indices(WHITE, white_ksq, target_state.dirtyPiece,
+                                          psq_removed[WHITE], psq_added[WHITE]);
+    PSQFeatureSet::append_changed_indices(BLACK, black_ksq, target_state.dirtyPiece,
+                                          psq_removed[BLACK], psq_added[BLACK]);
+    prefetch_psq_rows(white_psq_weights, psq_removed[WHITE], psq_added[WHITE]);
+    prefetch_psq_rows(black_psq_weights, psq_removed[BLACK], psq_added[BLACK]);
 
     ThreatFeatureSet::append_changed_indices_both(
       white_ksq, black_ksq, target_state.dirtyThreats, thr_removed[WHITE], thr_added[WHITE],
@@ -753,17 +775,11 @@ void update_accumulator_incremental_both(const FeatureTransformer& featureTransf
     PairFeatureSet::append_changed_indices_both(
       white_ksq, black_ksq, target_state.dirtyPawnPairs, thr_removed[WHITE], thr_added[WHITE],
       thr_removed[BLACK], thr_added[BLACK], threat_pp_base, pf_stride);
-    PSQFeatureSet::append_changed_indices(WHITE, white_ksq, target_state.dirtyPiece,
-                                          psq_removed[WHITE], psq_added[WHITE]);
-    PSQFeatureSet::append_changed_indices(BLACK, black_ksq, target_state.dirtyPiece,
-                                          psq_removed[BLACK], psq_added[BLACK]);
 
     apply_combined(WHITE, featureTransformer, computed, target_state, psq_added[WHITE],
-                   psq_removed[WHITE], thr_added[WHITE], thr_removed[WHITE],
-                   featureTransformer.psq_weights(whiteBlock));
+                   psq_removed[WHITE], thr_added[WHITE], thr_removed[WHITE], white_psq_weights);
     apply_combined(BLACK, featureTransformer, computed, target_state, psq_added[BLACK],
-                   psq_removed[BLACK], thr_added[BLACK], thr_removed[BLACK],
-                   featureTransformer.psq_weights(blackBlock));
+                   psq_removed[BLACK], thr_added[BLACK], thr_removed[BLACK], black_psq_weights);
 
     target_state.computed[WHITE] = true;
     target_state.computed[BLACK] = true;
@@ -947,6 +963,7 @@ void update_accumulator_refresh_cache(Color                     perspective,
 
     append_changed_psq_indices(perspective, ksq, entry.pieces, entry.pieceBB, pos.piece_array(),
                                pos.pieces(), removed, added);
+    prefetch_psq_rows(psqWeights, removed, added);
 
     entry.pieceBB = pos.pieces();
     entry.pieces  = pos.piece_array();
@@ -1033,6 +1050,8 @@ bool AccumulatorStack::try_hybrid_update(Color                     perspective,
                                previousPieces, previousPieceBB, oldRemove, oldAdd);
     append_changed_psq_indices(perspective, ksq, newEntry.pieces, newEntry.pieceBB, pieces, pieceBB,
                                newRemove, newAdd);
+    prefetch_psq_rows(oldPsqWeights, oldRemove, oldAdd);
+    prefetch_psq_rows(psqWeights, newRemove, newAdd);
 
     if (oldRemove.size() + oldAdd.size() > 0)
     {
