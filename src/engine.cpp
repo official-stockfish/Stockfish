@@ -328,6 +328,10 @@ LargePagePtr<Eval::NNUE::Network> Engine::get_default_network() {
 }
 
 void Engine::load_network(const std::filesystem::path& file) {
+    // Loading also clears the histories, so only skip it if they are clear already
+    if (!dirty && networkFile.current == file)
+        return;
+
     network.modify_and_replicate(
       [this, &file](NN::Network& network_) { network_.load(binaryDirectory, file, networkFile); });
     threads.clear();
