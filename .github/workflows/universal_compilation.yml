@@ -20,10 +20,10 @@ jobs:
           version: 16
 
       - name: Download SDE package
-        uses: petarpetrovt/setup-sde@31aa4a8e85e109bef00f1d838613fcc6ec421271 # v5.0
+        uses: petarpetrovt/setup-sde@88f87005bd9adf38850e3393f7cd7484f88c1859 # v7.0
         with:
           environmentVariableName: SDE_DIR
-          sdeVersion: 9.58.0
+          sdeVersion: 10.13.1
 
       - name: Build universal binary
         run: make -j$(nproc) -C src ARCH=x86-64-universal profile-build RUN_PREFIX="$SDE_DIR/sde -future --"
@@ -81,10 +81,10 @@ jobs:
           test "$(g++ -dumpversion | cut -d. -f1)" -ge 16
 
       - name: Download SDE package
-        uses: petarpetrovt/setup-sde@31aa4a8e85e109bef00f1d838613fcc6ec421271 # v5.0
+        uses: petarpetrovt/setup-sde@88f87005bd9adf38850e3393f7cd7484f88c1859 # v7.0
         with:
           environmentVariableName: SDE_DIR
-          sdeVersion: 9.58.0
+          sdeVersion: 10.13.1
 
       - name: Build universal binary
         run: |
