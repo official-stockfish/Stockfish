@@ -149,9 +149,7 @@ struct RootMove {
     void update_statistics(Value value, u64 nodesSearched);
     bool extract_ponder_from_tt(const TranspositionTable& tt, Position& pos);
     bool is_inexact() const { return inexactLower || inexactUpper; }
-    bool is_exact_loss() const {
-        return score != -VALUE_INFINITE && is_loss(score) && !is_inexact();
-    }
+    bool is_exact_loss() const { return is_loss(score) && !is_inexact(); }
     void unset_inexact() { inexactLower = inexactUpper = false; }
     bool operator==(const Move& m) const { return pv[0] == m; }
     // Sort in descending order
