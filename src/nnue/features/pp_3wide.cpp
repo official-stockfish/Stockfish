@@ -20,7 +20,6 @@
 
 #include <algorithm>
 #include <cassert>
-#include <cstdint>
 
 #include "../../bitboard.h"
 #include "../../misc.h"
@@ -119,9 +118,7 @@ static void append_indices_impl(Color perspective,
                                                      Square(u8(to) ^ orientation[i]));
                 const IndexType index = pp_idx(aId[i], bId);
                 if (prefetchBase)
-                    prefetch<PrefetchRw::READ, PrefetchLoc::LOW>(
-                      reinterpret_cast<const void*>(reinterpret_cast<uintptr_t>(prefetchBase)
-                                                    + uintptr_t(index) * prefetchStride));
+                    prefetch_row(prefetchBase, index, prefetchStride);
                 out[i]->push_back(index);
             }
         };
