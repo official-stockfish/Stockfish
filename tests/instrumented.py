@@ -1227,6 +1227,16 @@ class TestInvalidOptions(metaclass=OrderedClassMembers):
         self.stockfish.send_command("setoption name NumaPolicy value zzz")
         self.stockfish.expect("*NumaPolicy: invalid value 'zzz', keeping previous config.*")
 
+    # A rejected NUMA policy must not change how threads are bound later
+    def test_numa_garbage_keeps_policy(self):
+        self.stockfish.send_command("setoption name NumaPolicy value none")
+        self.stockfish.send_command("setoption name NumaPolicy value zzz")
+        self.stockfish.expect("*NumaPolicy: invalid value 'zzz', keeping previous config.*")
+        self.stockfish.send_command("setoption name Threads value 2")
+        self.stockfish.equals("info string Using 2 threads")
+        self.stockfish.send_command("setoption name Threads value 1")
+        self.stockfish.send_command("setoption name NumaPolicy value auto")
+
     # Consecutive spaces are part of the value, trailing whitespace is not
     def test_consecutive_spaces_in_value(self):
         self.stockfish.send_command("setoption name NumaPolicy value a  b \t")

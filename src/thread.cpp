@@ -156,6 +156,7 @@ static usize next_power_of_two(u64 count) { return count > 1 ? 2ULL << msb(count
 // Created and launched threads will immediately go to sleep in idle_loop.
 // Upon resizing, threads are recreated to allow for binding if necessary.
 void ThreadPool::set(const NumaConfig&                           numaConfig,
+                     const std::string&                          numaPolicy,
                      Search::SharedState                         sharedState,
                      const Search::SearchManager::UpdateContext& updateContext) {
 
@@ -178,8 +179,7 @@ void ThreadPool::set(const NumaConfig&                           numaConfig,
         // This is undesirable, and so the default behaviour (i.e. when the user does not
         // change the NumaConfig UCI setting) is to not bind the threads to processors
         // unless we know for sure that we span NUMA nodes and replication is required.
-        const std::string numaPolicy(sharedState.options["NumaPolicy"]);
-        const bool        doBindThreads = [&]() {
+        const bool doBindThreads = [&]() {
             if (numaPolicy == "none")
                 return false;
 
