@@ -77,20 +77,9 @@ struct PVMoves {
     Move&       operator[](usize index) { return moves[index]; }
     const Move& operator[](usize index) const { return moves[index]; }
 
-    bool  empty() const { return length == 0; }
     usize size() const { return length; }
 
     void clear() { length = 0; }
-
-    void push_back(Move move) {
-        assert(length < MAX_PLY + 1);
-        moves[length++] = move;
-    }
-
-    void resize(usize newSize) {
-        assert(newSize <= length);
-        length = newSize;
-    }
 
     void update(Move move, const PVMoves* childPv) {
         assert(childPv == nullptr || childPv->size() <= MAX_PLY);
