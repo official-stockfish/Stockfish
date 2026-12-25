@@ -115,10 +115,10 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     const int   bnpcv  = shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack;
     const int   cntcv =
       m.is_ok()
-          ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
+        ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
             + 8337 * (*(ss - 4)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
             + 6237 * (*(ss - 6)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-          : 76511;
+        : 76511;
 
     return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
 }
@@ -185,7 +185,7 @@ Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
 void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
 void  update_quiet_histories(
-   const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
+  const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
 void update_all_stats(const Position& pos,
                       Stack*          ss,
                       Search::Worker& workerThread,
@@ -257,6 +257,30 @@ void recover_aborted_multipv(RootMoves& moves, usize pvIdx, usize multiPV) {
 // and in a single win-group, or in a single loss-group.
 bool same_tb_group(const RootMove& a, const RootMove& b) {
     return a.tbRank == b.tbRank || (is_decisive(a.tbScore) && a.tbScore == b.tbScore);
+}
+
+// Insertion sort is both cache-friendly and stable for the small lists used
+// by root search and tablebase PV exploration.
+template<class Iterator, class Comparator>
+void stable_insertion_sort(Iterator first, Iterator last, Comparator comp) {
+    for (Iterator i = first + 1; i != last; ++i)
+    {
+        auto     value = std::move(*i);
+        Iterator j     = i;
+
+        while (j != first && comp(value, *(j - 1)))
+        {
+            *(j) = std::move(*(j - 1));
+            --j;
+        }
+
+        *j = std::move(value);
+    }
+}
+
+template<class Iterator>
+void stable_insertion_sort(Iterator first, Iterator last) {
+    stable_insertion_sort(first, last, [](const auto& lhs, const auto& rhs) { return lhs < rhs; });
 }
 
 // Within a W/L group, root moves are sorted by score. If the bestmove does not have an
@@ -346,7 +370,7 @@ void Search::Worker::start_searching() {
           {0, {rootPos.checkers() ? -VALUE_MATE : VALUE_DRAW, rootPos}});
         // Wait for "stop" or "ponderhit" in ponder and infinite mode (see below)
         while (!threads.stop && (main_manager()->ponder || limits.infinite))
-        {}
+        { }
         main_manager()->updates.onBestmove(UCIEngine::move(Move::none()), "");
         return;
     }
@@ -361,7 +385,7 @@ void Search::Worker::start_searching() {
     // GUI sends a "stop" or "ponderhit" command. We therefore simply wait here
     // until the GUI sends one of those commands.
     while (!threads.stop && (main_manager()->ponder || limits.infinite))
-    {}
+    { }
 
     // Stop the threads if not already stopped (also raise the stop if "ponderhit"
     // just reset threads.ponder).
@@ -523,7 +547,7 @@ bool Search::Worker::iterative_deepening() {
                 recover_aborted_multipv(rootMoves, pvIdx, multiPV);
 
             // Sort the PV lines searched so far in this group
-            std::stable_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
+            stable_insertion_sort(rootMoves.begin() + pvFirst, rootMoves.begin() + pvIdx + 1);
 
             // With rootInTB, ensure that the best move has the best tbRank unless it has
             // an exact mate score.
@@ -724,7 +748,7 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
         // and we want to keep the same order for all the moves except the
         // new PV that goes to the front. Note that in the case of MultiPV
         // search the already searched PV lines are preserved.
-        std::stable_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + pvLast);
+        stable_insertion_sort(rootMoves.begin() + pvIdx, rootMoves.begin() + pvLast);
 
         // If search has been stopped, we break immediately. Sorting is
         // safe because RootMoves is still valid, although it refers to
@@ -2236,6 +2260,7 @@ void syzygy_extend_pv(const OptionsMap&         options,
         Move& pvMove = rootMove.pv[ply];
 
         RootMoves legalMoves;
+        legalMoves.reserve(MAX_MOVES);
         for (const auto& m : MoveList<ALL>(pos))
             legalMoves.emplace_back(m);
 
@@ -2275,6 +2300,7 @@ void syzygy_extend_pv(const OptionsMap&         options,
             break;
 
         RootMoves legalMoves;
+        legalMoves.reserve(MAX_MOVES);
         for (const auto& m : MoveList<ALL>(pos))
         {
             auto& rm = legalMoves.emplace_back(m);
@@ -2292,7 +2318,7 @@ void syzygy_extend_pv(const OptionsMap&         options,
 
         // Sort moves according to their above assigned rank.
         // This will break ties for moves with equal DTZ in rank_root_moves.
-        std::stable_sort(
+        stable_insertion_sort(
           legalMoves.begin(), legalMoves.end(),
           [](const Search::RootMove& a, const Search::RootMove& b) { return a.tbRank > b.tbRank; });
 

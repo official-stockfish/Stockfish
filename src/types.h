@@ -317,10 +317,10 @@ struct DirtyThreat {
 
     DirtyThreat() { /* don't initialize data */ }
     DirtyThreat(u32 raw) :
-        data(raw) {}
+        data(raw) { }
     DirtyThreat(Piece pc, Piece threatened_pc, Square pc_sq, Square threatened_sq, bool add) :
         data((u32(add) << 31) | (pc << PcOffset) | (threatened_pc << ThreatenedPcOffset)
-             | (threatened_sq << ThreatenedSqOffset) | (pc_sq << PcSqOffset)) {}
+             | (threatened_sq << ThreatenedSqOffset) | (pc_sq << PcSqOffset)) { }
 
     Piece  pc() const { return static_cast<Piece>(data >> PcOffset & 0xf); }
     Piece  threatened_pc() const { return static_cast<Piece>(data >> ThreatenedPcOffset & 0xf); }
@@ -446,10 +446,10 @@ class Move {
    public:
     Move() = default;
     constexpr explicit Move(u16 d) :
-        data(d) {}
+        data(d) { }
 
     constexpr Move(Square from, Square to) :
-        data((from << 6) + to) {}
+        data((from << 6) + to) { }
 
     template<MoveType T>
     static constexpr Move make(Square from, Square to, PieceType pt = KNIGHT) {

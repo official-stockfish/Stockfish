@@ -71,7 +71,7 @@ struct ThreadCallable final: ThreadCallableBase {
     std::tuple<Args...> args_;
     ThreadCallable(F&& f, Args&&... args) :
         func_(std::forward<F>(f)),
-        args_(std::make_tuple(std::forward<Args>(args)...)) {}
+        args_(std::make_tuple(std::forward<Args>(args)...)) { }
     void run() override { std::apply(func_, args_); }
 };
 

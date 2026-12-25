@@ -66,7 +66,7 @@ struct Tie: public std::streambuf {  // MSVC requires split streambuf for cin an
 
     Tie(std::streambuf* b, std::streambuf* l) :
         buf(b),
-        logBuf(l) {}
+        logBuf(l) { }
 
     int sync() override { return logBuf->pubsync(), buf->pubsync(); }
     int overflow(int c) override { return log(buf->sputc(char(c)), "<< "); }
@@ -90,7 +90,7 @@ class Logger {
 
     Logger() :
         in(std::cin.rdbuf(), file.rdbuf()),
-        out(std::cout.rdbuf(), file.rdbuf()) {}
+        out(std::cout.rdbuf(), file.rdbuf()) { }
     ~Logger() { start(""); }
 
     std::ofstream file;
@@ -374,11 +374,11 @@ i64 dbg_extremes_of(i64 value, int slot) {
 
     i64 current_max = extremes.at(slot)[1].load();
     while (current_max < value && !extremes.at(slot)[1].compare_exchange_weak(current_max, value))
-    {}
+    { }
 
     i64 current_min = extremes.at(slot)[2].load();
     while (current_min > value && !extremes.at(slot)[2].compare_exchange_weak(current_min, value))
-    {}
+    { }
 
     return value;
 }

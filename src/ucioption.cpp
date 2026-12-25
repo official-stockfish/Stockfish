@@ -100,7 +100,7 @@ Option::Option(bool v, OnChange f) :
 
 Option::Option(OnChange f) :
     type("button"),
-    on_change(std::move(f)) {}
+    on_change(std::move(f)) { }
 
 Option::Option(int v, int minv, int maxv, OnChange f) :
     type("spin"),

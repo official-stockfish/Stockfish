@@ -47,11 +47,11 @@ class OptionalThreadToNumaNodeBinder {
    public:
     OptionalThreadToNumaNodeBinder(NumaIndex n) :
         numaConfig(nullptr),
-        numaId(n) {}
+        numaId(n) { }
 
     OptionalThreadToNumaNodeBinder(const NumaConfig& cfg, NumaIndex n) :
         numaConfig(&cfg),
-        numaId(n) {}
+        numaId(n) { }
 
     NumaReplicatedAccessToken operator()() const {
         if (numaConfig != nullptr)
@@ -113,7 +113,7 @@ class Thread {
 // is done through this class.
 class ThreadPool {
    public:
-    ThreadPool() {}
+    ThreadPool() { }
 
     ~ThreadPool() {
         // destroy any existing thread(s)

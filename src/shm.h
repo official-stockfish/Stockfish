@@ -197,7 +197,7 @@ class SharedMemoryBackend {
     static constexpr DWORD IS_INITIALIZED_VALUE = 1;
 
     SharedMemoryBackend() :
-        status(Status::NotInitialized) {}
+        status(Status::NotInitialized) { }
 
     template<typename InitFunc>
     SharedMemoryBackend(const std::string& shm_name, InitFunc&& init) :
@@ -404,7 +404,7 @@ class SharedMemoryBackend {
 
     template<typename InitFunc>
     SharedMemoryBackend(const std::string& shm_name, InitFunc&& init) :
-        shm1(shm::create_shared<T>(shm_name, std::forward<InitFunc>(init))) {}
+        shm1(shm::create_shared<T>(shm_name, std::forward<InitFunc>(init))) { }
 
     void* get() const {
         const T* ptr = &shm1->get();
@@ -446,7 +446,7 @@ class SharedMemoryBackend {
     SharedMemoryBackend() = default;
 
     template<typename InitFunc>
-    SharedMemoryBackend(const std::string&, InitFunc&&) {}
+    SharedMemoryBackend(const std::string&, InitFunc&&) { }
 
     void* get() const { return nullptr; }
 
@@ -483,7 +483,7 @@ struct SharedMemoryBackendFallback {
     SharedMemoryBackendFallback& operator=(const SharedMemoryBackendFallback&) = delete;
 
     SharedMemoryBackendFallback(SharedMemoryBackendFallback&& other) noexcept :
-        fallback_object(std::move(other.fallback_object)) {}
+        fallback_object(std::move(other.fallback_object)) { }
 
     SharedMemoryBackendFallback& operator=(SharedMemoryBackendFallback&& other) noexcept {
         fallback_object = std::move(other.fallback_object);
@@ -561,7 +561,7 @@ struct SystemWideSharedConstant {
     SystemWideSharedConstant& operator=(const SystemWideSharedConstant&) = delete;
 
     SystemWideSharedConstant(SystemWideSharedConstant&& other) noexcept :
-        backend(std::move(other.backend)) {}
+        backend(std::move(other.backend)) { }
 
     SystemWideSharedConstant& operator=(SystemWideSharedConstant&& other) noexcept {
         backend = std::move(other.backend);

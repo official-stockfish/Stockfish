@@ -100,7 +100,7 @@ void Tune::Entry<int>::read_option() {
 
 // Instead of a variable here we have a PostUpdate function: just call it
 template<>
-void Tune::Entry<Tune::PostUpdate>::init_option() {}
+void Tune::Entry<Tune::PostUpdate>::init_option() { }
 template<>
 void Tune::Entry<Tune::PostUpdate>::read_option() {
     value();

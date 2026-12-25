@@ -117,10 +117,10 @@ inline u64 next_socket_id() noexcept {
 struct UniqueFd {
     UniqueFd() noexcept = default;
     explicit UniqueFd(int fd) noexcept :
-        fd_{fd} {}
+        fd_{fd} { }
     UniqueFd(const UniqueFd&) = delete;
     UniqueFd(UniqueFd&& other) noexcept :
-        fd_{other.release()} {}
+        fd_{other.release()} { }
     UniqueFd& operator=(const UniqueFd&) = delete;
     UniqueFd& operator=(UniqueFd&& other) noexcept {
         std::swap(fd_, other.fd_);
@@ -199,7 +199,7 @@ struct InitLock {
    private:
     UniqueFd lock_fd_;
     explicit InitLock(UniqueFd lock_fd) :
-        lock_fd_(std::move(lock_fd)) {}
+        lock_fd_(std::move(lock_fd)) { }
 };
 
 template<typename T>
@@ -237,7 +237,7 @@ class SharedMemory {
         shared_dir_(tempRoot.prefix + "/" + make_sentinel_base(name)),
         init_lock_path_(shared_dir_ + "/init_lock"),
         socket_path_(shared_dir_ + "/" + std::to_string(getpid()) + "."
-                     + std::to_string(detail::next_socket_id()) + ".sock") {}
+                     + std::to_string(detail::next_socket_id()) + ".sock") { }
 
     ~SharedMemory() noexcept {
         if (!socket_path_.empty())
@@ -467,7 +467,7 @@ class SharedMemory {
                       int flags = 0;
 #endif
                       while (sendmsg(client_fd.get(), &msg, flags) < 0 && errno == EINTR)
-                      {}
+                      { }
                   }
               }
           });

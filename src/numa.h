@@ -358,7 +358,7 @@ inline WindowsAffinity get_process_affinity() {
 // Type machinery used to emulate Cache->GroupCount
 
 template<typename T, typename = void>
-struct HasGroupCount: std::false_type {};
+struct HasGroupCount: std::false_type { };
 
 template<typename T>
 struct HasGroupCount<T, std::void_t<decltype(std::declval<T>().Cache.GroupCount)>>: std::true_type {
@@ -391,7 +391,7 @@ std::set<CpuIndex> readCacheMembers(const T* info, Pred&& is_cpu_allowed) {
     {
         WORD           groupNumber = info->Cache.GroupMask.Group;
         const CpuIndex c           = static_cast<CpuIndex>(groupNumber) * WIN_PROCESSOR_GROUP_SIZE
-                         + static_cast<CpuIndex>(number);
+                                   + static_cast<CpuIndex>(number);
         if (!(info->Cache.GroupMask.Mask & (1ULL << number)) || !is_cpu_allowed(c))
             continue;
         cpus.insert(c);
@@ -464,10 +464,10 @@ inline static const auto STARTUP_USE_OLD_AFFINITY_API =
 class NumaReplicatedAccessToken {
    public:
     NumaReplicatedAccessToken() :
-        n(0) {}
+        n(0) { }
 
     explicit NumaReplicatedAccessToken(NumaIndex idx) :
-        n(idx) {}
+        n(idx) { }
 
     NumaIndex get_numa_index() const { return n; }
 
@@ -481,9 +481,9 @@ struct L3Domain {
 };
 
 // Use system NUMA nodes
-struct SystemNumaPolicy {};
+struct SystemNumaPolicy { };
 // Use system-reported L3 domains
-struct L3DomainsPolicy {};
+struct L3DomainsPolicy { };
 // Group system-reported L3 domains until they reach bundleSize
 struct BundledL3Policy {
     usize bundleSize;
@@ -962,11 +962,11 @@ class NumaConfig {
 
     static NumaConfig empty() { return NumaConfig(EmptyNodeTag{}); }
 
-    struct EmptyNodeTag {};
+    struct EmptyNodeTag { };
 
     NumaConfig(EmptyNodeTag) :
         highestCpuIndex(0),
-        customAffinity(false) {}
+        customAffinity(false) { }
 
     void remove_empty_numa_nodes() {
         std::vector<std::set<CpuIndex>> newNodes;
@@ -1126,7 +1126,7 @@ class NumaConfig {
 
                 const BOOL     status = GetNumaProcessorNodeEx(&procnum, &nodeNumber);
                 const CpuIndex c      = static_cast<CpuIndex>(procGroup) * WIN_PROCESSOR_GROUP_SIZE
-                                 + static_cast<CpuIndex>(number);
+                                      + static_cast<CpuIndex>(number);
                 if (status != 0 && nodeNumber != std::numeric_limits<USHORT>::max()
                     && is_cpu_allowed(c))
                     cfg.add_cpu_to_node(nodeNumber, c);
@@ -1302,7 +1302,7 @@ class NumaReplicated: public NumaReplicatedBase {
     NumaReplicated(const NumaReplicated&) = delete;
     NumaReplicated(NumaReplicated&& other) noexcept :
         NumaReplicatedBase(std::move(other)),
-        instances(std::exchange(other.instances, {})) {}
+        instances(std::exchange(other.instances, {})) { }
 
     NumaReplicated& operator=(const NumaReplicated&) = delete;
     NumaReplicated& operator=(NumaReplicated&& other) noexcept {
@@ -1388,7 +1388,7 @@ class LazyNumaReplicated: public NumaReplicatedBase {
     LazyNumaReplicated(const LazyNumaReplicated&) = delete;
     LazyNumaReplicated(LazyNumaReplicated&& other) noexcept :
         NumaReplicatedBase(std::move(other)),
-        instances(std::exchange(other.instances, {})) {}
+        instances(std::exchange(other.instances, {})) { }
 
     LazyNumaReplicated& operator=(const LazyNumaReplicated&) = delete;
     LazyNumaReplicated& operator=(LazyNumaReplicated&& other) noexcept {
@@ -1504,7 +1504,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     LazyNumaReplicatedSystemWide(LazyNumaReplicatedSystemWide&& other) noexcept :
         NumaReplicatedBase(std::move(other)),
         instances(std::exchange(other.instances, {})),
-        contentId(other.contentId) {}
+        contentId(other.contentId) { }
 
     LazyNumaReplicatedSystemWide& operator=(const LazyNumaReplicatedSystemWide&) = delete;
     LazyNumaReplicatedSystemWide& operator=(LazyNumaReplicatedSystemWide&& other) noexcept {
@@ -1646,7 +1646,7 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
 class NumaReplicationContext {
    public:
     NumaReplicationContext(NumaConfig&& cfg) :
-        config(std::move(cfg)) {}
+        config(std::move(cfg)) { }
 
     NumaReplicationContext(const NumaReplicationContext&) = delete;
     NumaReplicationContext(NumaReplicationContext&&)      = delete;

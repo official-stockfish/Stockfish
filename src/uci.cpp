@@ -83,7 +83,7 @@ void UCIEngine::init_search_update_listeners() {
     engine.set_on_update_no_moves([](const auto& i) { on_update_no_moves(i); });
     engine.set_on_update_full(
       [this](const auto& i) { on_update_full(i, engine.get_options()["UCI_ShowWDL"]); });
-    engine.set_on_start([]() {});
+    engine.set_on_start([]() { });
     engine.set_on_bestmove([](const auto& bm, const auto& p) { on_bestmove(bm, p); });
     engine.set_on_verify_network([](const auto& s) { print_info_string(s); });
 }
@@ -197,6 +197,7 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
     {
         if (token == "searchmoves")  // Needs to be the last command on the line
         {
+            limits.searchmoves.reserve(64);
             while (is >> token)
                 limits.searchmoves.push_back(to_lower(token));
             break;
@@ -325,11 +326,11 @@ void UCIEngine::benchmark(std::istream& args) {
     std::string token;
     u64         cnt = 1;
 
-    engine.set_on_update_full([](const auto&) {});
-    engine.set_on_iter([](const auto&) {});
-    engine.set_on_update_no_moves([](const auto&) {});
-    engine.set_on_bestmove([](const auto&, const auto&) {});
-    engine.set_on_verify_network([](const auto&) {});
+    engine.set_on_update_full([](const auto&) { });
+    engine.set_on_iter([](const auto&) { });
+    engine.set_on_update_no_moves([](const auto&) { });
+    engine.set_on_bestmove([](const auto&, const auto&) { });
+    engine.set_on_verify_network([](const auto&) { });
 
     Benchmark::BenchmarkSetup setup = Benchmark::setup_benchmark(args);
 
@@ -517,6 +518,7 @@ void UCIEngine::position(std::istringstream& is) {
         return;
 
     std::vector<std::string> moves;
+    moves.reserve(16);
 
     while (is >> token)
         moves.push_back(token);

@@ -91,7 +91,7 @@ enum class PrefetchLoc {
 // which can be quite slow.
 #ifdef NO_PREFETCH
 template<PrefetchRw RW = PrefetchRw::READ, PrefetchLoc LOC = PrefetchLoc::HIGH>
-void prefetch(const void*) {}
+void prefetch(const void*) { }
 #elif defined(_MSC_VER) || defined(__INTEL_COMPILER)
 
 constexpr int get_intel_hint(PrefetchRw rw, PrefetchLoc loc) {
@@ -350,9 +350,9 @@ class RelaxedAtomic {
    public:
     RelaxedAtomic() = default;
     RelaxedAtomic(T val) :
-        inner(val) {}
+        inner(val) { }
     RelaxedAtomic(const RelaxedAtomic& a) :
-        inner(static_cast<T>(a)) {}
+        inner(static_cast<T>(a)) { }
 
     T operator=(T val) {
         this->store(val, std::memory_order_relaxed);

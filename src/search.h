@@ -66,6 +66,7 @@ struct RootPVMoves: public std::vector<Move> {
 };
 
 struct PVMoves {
+    // Fixed-capacity stack storage avoids heap allocation during deep search.
     Move  moves[MAX_PLY + 1];
     usize length = 0;
 
@@ -208,7 +209,7 @@ struct SharedState {
         threads(threadPool),
         tt(transpositionTable),
         sharedHistories(sharedHists),
-        network(net) {}
+        network(net) { }
 
     const OptionsMap&                                        options;
     ThreadPool&                                              threads;
@@ -291,7 +292,7 @@ class SearchManager {
 
 
     SearchManager(const UpdateContext& updateContext) :
-        updates(updateContext) {}
+        updates(updateContext) { }
 
     void check_time(Search::Worker& worker);
 
