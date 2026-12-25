@@ -1,6 +1,12 @@
 #!/bin/bash
 # verify perft numbers (positions from https://www.chessprogramming.org/Perft_Results)
 
+# The tests spawn ./stockfish, so run them from src/ wherever this is called from.
+cd "$(dirname "$0")/../src" || {
+  echo "could not change to the src directory"
+  exit 1
+}
+
 TESTS_FAILED=0
 
 error()
