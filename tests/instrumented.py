@@ -379,6 +379,28 @@ class TestInteractive(metaclass=OrderedClassMembers):
 
         self.stockfish.check_output(callback)
 
+    # With nodestime a movetime of 100 is a budget of 100 nodes, so this does not depend
+    # on machine speed. The first iteration that reaches the limit has to be the last.
+    def test_go_movetime_checked_every_iteration(self):
+        self.stockfish.send_command("setoption name Threads value 1")
+        self.stockfish.send_command("setoption name nodestime value 1")
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go movetime 100")
+
+        late = set()
+
+        def check_nodes(output):
+            match = re.search(r" nodes (\d+)", output)
+            if match and int(match.group(1)) >= 100:
+                late.add(int(match.group(1)))
+            return output.startswith("bestmove")
+
+        self.stockfish.check_output(check_nodes)
+        assert len(late) == 1, late
+        self.stockfish.send_command("setoption name nodestime value 0")
+        self.stockfish.send_command(f"setoption name Threads value {get_threads()}")
+
     # Regression test for https://github.com/official-stockfish/Stockfish/pull/7398:
     # if `stop` arrives before the first iteration starts, every info line is still
     # required to end with a non-empty pv.
