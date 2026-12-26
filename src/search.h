@@ -277,7 +277,7 @@ class SearchManager {
     Stockfish::TimeManagement tm;
     double                    originalTimeAdjust;
     int                       callsCnt;
-    std::atomic_bool          ponder;
+    std::atomic_bool          ponder = false;
 
     std::array<Value, 4> iterValue;
     double               previousTimeReduction;
