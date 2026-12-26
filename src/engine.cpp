@@ -234,6 +234,8 @@ bool Engine::set_numa_config_from_option(const std::string& o) {
         numaContext.set_numa_config(std::move(*parsed));
     }
 
+    numaPolicy = o;
+
     // Force reallocation of threads in case affinities need to change.
     resize_threads();
     threads.ensure_network_replicated();
@@ -242,8 +244,8 @@ bool Engine::set_numa_config_from_option(const std::string& o) {
 
 void Engine::resize_threads() {
     threads.wait_for_search_finished();
-    threads.set(numaContext.get_numa_config(), {options, threads, tt, sharedHists, network},
-                updateContext);
+    threads.set(numaContext.get_numa_config(), numaPolicy,
+                {options, threads, tt, sharedHists, network}, updateContext);
 
     // Reallocate the hash with the new threadpool size
     set_tt_size(options["Hash"]);

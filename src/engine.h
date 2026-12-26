@@ -124,6 +124,7 @@ class Engine {
     const std::filesystem::path binaryDirectory;
 
     NumaReplicationContext numaContext;
+    std::string            numaPolicy = "auto";  // last valid NumaPolicy value
 
     Position pos;
 
