@@ -658,24 +658,14 @@ void apply_combined(Color                              perspective,
     assert(psqRemoved.size() == 1 || psqRemoved.size() == 2);
     assert(psqAdded.size() == 1 || psqAdded.size() == 2);
 
-    // Dispatch once; feature counts and row addresses stay fixed across tiles.
-    if (psqRemoved.size() == 1)
+    const auto& source = from.accumulation[perspective];
+    auto& dest = to.accumulation[perspective];
+    for (IndexType j = 0; j < Dimensions; increment_index(j))
     {
-        if (psqAdded.size() == 1)
-            apply_combined<1, 1>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
-                                 thrAdded, thrRemoved, psqWeights);
-        else
-            apply_combined<1, 2>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
-                                 thrAdded, thrRemoved, psqWeights);
-    }
-    else
-    {
-        if (psqAdded.size() == 1)
-            apply_combined<2, 1>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
-                                 thrAdded, thrRemoved, psqWeights);
-        else
-            apply_combined<2, 2>(perspective, featureTransformer, from, to, psqAdded, psqRemoved,
-                                 thrAdded, thrRemoved, psqWeights);
+        auto acc = load_tile(j, source.data());
+        acc = apply_combined_features(j, acc, psqRemoved, thrRemoved, psqAdded, thrAdded,
+                                      featureTransformer, psqWeights);
+        store_tile(j, dest.data(), acc);
     }
 }
 
