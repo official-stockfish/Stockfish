@@ -1,61 +1,56 @@
 #!/bin/bash
 # verify perft numbers (positions from https://www.chessprogramming.org/Perft_Results)
 
-TESTS_FAILED=0
-
-error()
-{
-  echo "perft testing failed on line $1"
-  exit 1
-}
-trap 'error ${LINENO}' ERR
-
-echo "perft testing started"
-
-EXPECT_SCRIPT=$(mktemp)
-
-cat << 'EOF' > $EXPECT_SCRIPT
-#!/usr/bin/expect -f
+exec expect -f - << 'EOF'
 set timeout 120
-lassign [lrange $argv 0 4] pos depth result chess960 logfile
-log_file -noappend $logfile
-spawn ./stockfish
-if {$chess960 == "true"} {
-  send "setoption name UCI_Chess960 value true\n"
-}
-send "position $pos\ngo perft $depth\n"
-expect {
-  "Nodes searched: $result" {}
-  timeout {puts "TIMEOUT: Expected $result nodes"; exit 1}
-  eof {puts "EOF: Stockfish crashed"; exit 2}
-}
-send "quit\n"
-expect eof
-EOF
+set tests_failed 0
 
-chmod +x $EXPECT_SCRIPT
+puts "perft testing started"
+log_user 0
+spawn -noecho ./stockfish
 
-run_test() {
-  local pos="$1"
-  local depth="$2"
-  local expected="$3"
-  local chess960="$4"
-  local tmp_file=$(mktemp)
+proc run_test {pos depth expected chess960} {
+  global spawn_id timeout tests_failed
 
-  echo -n "Testing depth $depth: ${pos:0:40}... "
+  puts -nonewline "Testing depth $depth: [string range $pos 0 39]... "
+  flush stdout
 
-  if $EXPECT_SCRIPT "$pos" "$depth" "$expected" "$chess960" "$tmp_file" > /dev/null 2>&1; then
-    echo "OK"
-    rm -f "$tmp_file"
-  else
-    local exit_code=$?
-    echo "FAILED (exit code: $exit_code)"
-    echo "===== Output for failed test ====="
-    cat "$tmp_file"
-    echo "=================================="
-    rm -f "$tmp_file"
-    TESTS_FAILED=1
-  fi
+  if {![info exists spawn_id]} {
+    spawn -noecho ./stockfish
+  }
+  set exit_code 1
+  send -- "setoption name UCI_Chess960 value $chess960\nposition $pos\ngo perft $depth\n"
+  expect {
+    -re {(^|\n)Nodes searched: ([0-9]+)\r*\n} {
+      if {$expect_out(2,string) == $expected} {
+        puts "OK"
+        return
+      }
+    }
+    timeout {
+      set failure "TIMEOUT: Expected $expected nodes"
+      close
+      wait -nowait
+      unset spawn_id
+    }
+    eof {
+      set exit_code 2
+      set failure "EOF: Stockfish crashed"
+      wait
+      unset spawn_id
+    }
+  }
+
+  puts "FAILED (exit code: $exit_code)"
+  puts "===== Output for failed test ====="
+  if {[info exists expect_out(buffer)]} {
+    puts -nonewline $expect_out(buffer)
+  }
+  if {[info exists failure]} {
+    puts $failure
+  }
+  puts "=================================="
+  set tests_failed 1
 }
 
 # standard positions
@@ -84,10 +79,25 @@ run_test "fen rr6/2kpp3/1ppnb1p1/p4q1p/P4P1P/1PNN2P1/2PP2Q1/1K2RR2 w E - 1 19" 4
 run_test "fen rr6/2kpp3/1ppnb1p1/p4q1p/P4P1P/1PNN2P1/2PP2Q1/1K2RR2 w E - 1 19" 5 79014522 "true"
 run_test "fen rr6/2kpp3/1ppnb1p1/p4q1p/P4P1P/1PNN2P1/2PP2Q1/1K2RR2 w E - 1 19" 6 2998685421 "true"
 
-rm -f $EXPECT_SCRIPT
-echo "perft testing completed"
+if {[info exists spawn_id]} {
+  send -- "quit\n"
+  expect {
+    eof {
+      if {[lrange [wait] 2 end] ne {0 0}} {
+        set tests_failed 1
+      }
+    }
+    timeout {
+      close
+      wait -nowait
+      set tests_failed 1
+    }
+  }
+}
 
-if [ $TESTS_FAILED -ne 0 ]; then
-  echo "Some tests failed"
-  exit 1
-fi
+puts "perft testing completed"
+if {$tests_failed} {
+  puts "Some tests failed"
+}
+exit $tests_failed
+EOF
