@@ -65,36 +65,24 @@ struct RootPVMoves: public std::vector<Move> {
     RootPVMoves() { reserve(MAX_PLY); }
 };
 
-struct PVMoves {
-    Move  moves[MAX_PLY + 1];
-    usize length = 0;
-
-    Move*       begin() { return moves; }
-    const Move* begin() const { return moves; }
-    Move*       end() { return moves + length; }
-    const Move* end() const { return moves + length; }
-
-    Move&       operator[](usize index) { return moves[index]; }
-    const Move& operator[](usize index) const { return moves[index]; }
-
-    usize size() const { return length; }
-
-    void clear() { length = 0; }
-
+struct PVMoves: public ValueList<Move, MAX_PLY + 1> {
     void update(Move move, const PVMoves* childPv) {
         assert(childPv == nullptr || childPv->size() <= MAX_PLY);
-        length = childPv ? childPv->length : 0;
+        const usize childLength = childPv ? childPv->size() : 0;
+
+        clear();
+        Move* out = make_space(childLength + 1);
+        out[0]    = move;
 
         if (childPv)
-            std::memcpy(moves + 1, childPv->moves, length * sizeof(Move));
-
-        moves[0] = move;
-        ++length;
+            std::memcpy(out + 1, childPv->begin(), childLength * sizeof(Move));
     }
 
     PVMoves& operator=(const RootPVMoves& rhs) {
-        length = std::min(rhs.size(), usize(MAX_PLY));
-        std::memcpy(moves, rhs.data(), length * sizeof(Move));
+        const usize newSize = std::min(rhs.size(), usize(MAX_PLY));
+
+        clear();
+        std::memcpy(make_space(newSize), rhs.data(), newSize * sizeof(Move));
         return *this;
     }
 };
