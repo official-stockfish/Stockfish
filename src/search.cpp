@@ -1113,6 +1113,10 @@ Value Search::Worker::search(
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
                              + std::abs(correctionValue) / 187260;
 
+        // A TT capture favors pruning, while a large static eval gain calls for caution.
+        futilityMargin -= std::min(40, 32 * ttCapture - std::clamp(staticEvalDiff / 4, -32, 32))
+                        + std::clamp(5 * depth - 12, 0, 22);
+
         if (eval - futilityMargin >= beta)
             return (702 * beta + 322 * eval) / 1024;
     }
