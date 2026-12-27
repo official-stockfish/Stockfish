@@ -334,6 +334,11 @@ sf_always_inline Tile apply_feature_single([[maybe_unused]] IndexType j, Tile ac
     static_assert(sign == +1 || sign == -1);
     [[maybe_unused]] auto* column = reinterpret_cast<const vec_i8_t*>(data);
         #ifdef USE_NEON
+            #if defined(__APPLE__) && defined(USE_NEON_DOTPROD)
+    constexpr IndexType Lookahead = 2 * Tiling::TileHeight;
+    if (j + Lookahead < Dimensions)
+        prefetch(data + Lookahead);
+            #endif
     UNROLLED_FOR (IndexType k = 0; k < Tiling::NumRegs; k += 2)
     {
         if constexpr (sign == +1)
