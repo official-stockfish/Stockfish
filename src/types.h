@@ -353,6 +353,7 @@ struct DirtyPawnPairs {
 };
 
 struct Dirties {
+    Key            key;  // of the position after the move
     DirtyPiece     dirtyPiece;
     DirtyThreats   dirtyThreats;
     DirtyPawnPairs dirtyPawnPairs;
