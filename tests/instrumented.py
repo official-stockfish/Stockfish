@@ -1291,6 +1291,11 @@ class TestBenchFile(metaclass=OrderedClassMembers):
         assert self.stockfish.process.returncode == 0
         assert "Nodes searched" in self.stockfish.process.stderr
 
+    def test_non_ascii_filename(self):
+        self._bench("棋_ж.fen", "4k3/8/4K3/8/8/8/8/8 w - - 0 1\n")
+        assert self.stockfish.process.returncode == 0
+        assert "Position: 1/1" in self.stockfish.process.stderr
+
     def test_empty_file(self):
         self._bench("empty.epd", "")
         assert self.stockfish.process.returncode == 0
