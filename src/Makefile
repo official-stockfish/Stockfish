@@ -935,6 +935,7 @@ ifeq ($(debug),no)
 # GCC on some systems.
 	else ifeq ($(comp),gcc)
 		ifeq ($(gccisclang),)
+			lto_jobs := jobserver
 			# lto-partition=balanced is much faster on multi-core systems and
 			# has not been observed to reduce performance for gcc > 13.
 			# It is however not compatible with universal builds.
@@ -944,8 +945,12 @@ ifeq ($(debug),no)
 				CXXFLAGS += -flto -flto-partition=one
 			else
 				CXXFLAGS += -flto -flto-partition=balanced
+				# Native GCC may not be able to use the MSYS2 make jobserver.
+				ifneq ($(filter MINGW64_NT-%,$(KERNEL)),)
+					lto_jobs := auto
+				endif
 			endif
-			LDFLAGS += $(CXXFLAGS) -flto=jobserver
+			LDFLAGS += $(CXXFLAGS) -flto=$(lto_jobs)
 		else
 			CXXFLAGS += -flto=full
 			LDFLAGS += $(CXXFLAGS)
