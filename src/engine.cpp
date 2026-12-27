@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdlib>
 #include <filesystem>
 #include <iosfwd>
 #include <memory>
@@ -73,7 +74,11 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
     options.add(  //
       "NumaPolicy", Option("auto", [this](const Option& o) {
           if (!set_numa_config_from_option(o))
-              return "NumaPolicy: invalid value '" + std::string(o) + "', keeping previous config.";
+          {
+              sync_cout << "info string CRITICAL ERROR: NumaPolicy: invalid value '"
+                        << std::string(o) << "'" << sync_endl;
+              std::exit(EXIT_FAILURE);
+          }
           return numa_config_information_as_string() + "\n"
                + thread_allocation_information_as_string();
       }));

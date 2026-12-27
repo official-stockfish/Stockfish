@@ -1244,33 +1244,32 @@ class TestInvalidOptions(metaclass=OrderedClassMembers):
         self.stockfish.send_command("isready")
         self.stockfish.equals("readyok")
 
-    # Warn on bogus NUMA configs
+    # Bogus NUMA configs are critical errors
+    def _expect_critical_numa(self, value, reported=None):
+        process = Stockfish(
+            [f"setoption name NumaPolicy value {value}"], True, expect_failure=True
+        ).process
+        assert process.returncode == 1
+        assert (
+            f"CRITICAL ERROR: NumaPolicy: invalid value '{reported or value}'"
+            in process.stdout
+        )
+
     def test_numa_garbage(self):
-        self.stockfish.send_command("setoption name NumaPolicy value zzz")
-        self.stockfish.expect("*NumaPolicy: invalid value 'zzz', keeping previous config.*")
+        self._expect_critical_numa("zzz")
 
     # Consecutive spaces are part of the value, trailing whitespace is not
     def test_consecutive_spaces_in_value(self):
-        self.stockfish.send_command("setoption name NumaPolicy value a  b \t")
-        self.stockfish.expect("*NumaPolicy: invalid value 'a  b', keeping previous config.*")
+        self._expect_critical_numa("a  b \t", "a  b")
 
     def test_numa_malformed_range(self):
-        self.stockfish.send_command("setoption name NumaPolicy value 0-")
-        self.stockfish.expect("*NumaPolicy: invalid value '0-', keeping previous config.*")
+        self._expect_critical_numa("0-")
 
     def test_numa_overflow(self):
-        self.stockfish.send_command(
-            "setoption name NumaPolicy value 99999999999999999999999"
-        )
-        self.stockfish.expect("*NumaPolicy: invalid value*keeping previous config.*")
-        self.stockfish.send_command("isready")
-        self.stockfish.equals("readyok")
+        self._expect_critical_numa("99999999999999999999999")
 
     def test_numa_nonexistent_cpu(self):
-        self.stockfish.send_command("setoption name NumaPolicy value 999999")
-        self.stockfish.expect("*NumaPolicy: invalid value '999999', keeping previous config.*")
-        self.stockfish.send_command("isready")
-        self.stockfish.equals("readyok")
+        self._expect_critical_numa("999999")
 
 
 class TestBenchFile(metaclass=OrderedClassMembers):
