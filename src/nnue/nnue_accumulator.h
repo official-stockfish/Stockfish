@@ -42,7 +42,6 @@ class FeatureTransformer;
 // combined HalfKA + Threats
 struct alignas(CacheLineSize) Accumulator {
     std::array<std::array<i16, L1>, COLOR_NB> accumulation;
-    std::array<bool, COLOR_NB>                computed = {};
 };
 
 
@@ -90,11 +89,21 @@ struct AccumulatorCaches {
 
 struct AccumulatorState: public Accumulator, Dirties {
     PSQFeatureSet::BlockState blockBefore;
+
+    // The position that the accumulation of each side was last computed for. It may be the current
+    // one without an update: when a move is searched again with more depth or an open window, it is
+    // often still the last one that was tried at this ply.
+    std::array<Key, COLOR_NB> computedKey;
+
+    bool computed(Color perspective) const { return computedKey[perspective] == key; }
+    void set_computed(Color perspective) { computedKey[perspective] = key; }
 };
 
 class AccumulatorStack {
    public:
     static constexpr usize MaxSize = MAX_PLY + 1;
+
+    AccumulatorStack() noexcept { reset(); }
 
     [[nodiscard]] const AccumulatorState& latest() const noexcept;
 

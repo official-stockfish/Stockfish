@@ -557,9 +557,9 @@ void Position::set_castling_right(Color c, Square rfrom) {
 }
 
 
-// Sets pinners and where stm can give check. Squares threatened by ~stm are
-// computed lazily by compute_threats().
-void Position::set_extra_bitboards() const {
+// Computes blockers, pinners and where stm can give check. Called on demand
+// by ensure_check_info().
+void Position::compute_check_info() const {
 
     update_slider_blockers(WHITE);
     update_slider_blockers(BLACK);
@@ -573,11 +573,10 @@ void Position::set_extra_bitboards() const {
     st->checkSquares[ROOK]   = rookAttacks;
     st->checkSquares[QUEEN]  = st->checkSquares[BISHOP] | st->checkSquares[ROOK];
     st->checkSquares[KING]   = 0;
-
-    st->threats[ALL_PIECES] = 0;
 }
 
 
+// Computes the squares threatened by ~stm. Called on demand by threats_by().
 void Position::compute_threats() const {
 
     const Bitboard occ  = pieces() ^ pieces(sideToMove, KING);
@@ -612,7 +611,7 @@ void Position::set_state() const {
     st->nonPawnMaterial[WHITE] = st->nonPawnMaterial[BLACK] = VALUE_ZERO;
     st->checkersBB = attackers_to(square<KING>(sideToMove)) & pieces(~sideToMove);
 
-    set_extra_bitboards();
+    clear_extra_bitboards();
 
     for (Bitboard b = pieces(); b;)
     {
@@ -777,6 +776,8 @@ bool Position::legal(Move m) const {
     Square to   = m.to_sq();
     Piece  pc   = moved_piece(m);
 
+    ensure_check_info();
+
     // Use a slower but simpler function for uncommon cases
     if (m.type_of() != NORMAL)
         return MoveList<ALL>(*this).contains(m);
@@ -837,11 +838,9 @@ bool Position::legal(Move m) const {
 }
 
 
-// Tests whether a legal move gives a check
-bool Position::gives_check(Move m) const {
-
-    assert(m.is_ok());
-    assert(color_of(moved_piece(m)) == sideToMove);
+// The rare cases of gives_check(): moves of a piece that blocks a line to the enemy king,
+// promotions, castling and en passant
+bool Position::gives_special_check(Move m) const {
 
     Square from = m.from_sq();
     Square to   = m.to_sq();
@@ -1018,6 +1017,8 @@ void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHi
             // If there are no pawns attacking the ep square, ep is not possible.
             if (pawns)
             {
+                assert(previousSt->checkSquares[KNIGHT]);  // see ensure_check_info()
+
                 Square   ksq         = square<KING>(them);
                 Bitboard notBlockers = ~previousSt->blockersForKing[them];
                 bool     noDiscovery = (from & notBlockers) || file_of(from) == file_of(ksq);
@@ -1076,7 +1077,7 @@ void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHi
     }
 
     // Update the key with the final value
-    st->key = k;
+    st->key = dirties.key = k;
 
     // Switch side before prefetching to get correct history entries
     sideToMove = ~sideToMove;
@@ -1115,8 +1116,7 @@ void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHi
     // Calculate checkers bitboard (if move gives check)
     st->checkersBB = givesCheck ? attackers_to(square<KING>(them)) & pieces(us) : 0;
 
-    // Update king attacks used for fast check detection
-    set_extra_bitboards();
+    clear_extra_bitboards();
 
     st->piecePlacement = pack_pieces(board);
 
@@ -1512,6 +1512,27 @@ Key Position::prefetch_key(Move m) const {
     return adjust_key50<true>(k);
 }
 
+// Returns the exact key of the position after a move. Moves that also change castling rights, set
+// an en passant square or are not normal ones are rare, so they are simply made and taken back.
+Key Position::key_after(Move m) {
+    const Square from       = m.from_sq();
+    const Square to         = m.to_sq();
+    const bool   doublePush = type_of(piece_on(from)) == PAWN && (int(to) ^ int(from)) == 16;
+
+    if (m.type_of() != NORMAL || doublePush
+        || (st->castlingRights & (castlingRightsMask[from] | castlingRightsMask[to])))
+    {
+        do_move(m);
+        const Key k = key();
+        undo_move(m);
+        return k;
+    }
+
+    const Key ep = st->epSquare != SQ_NONE ? Zobrist::enpassant[file_of(st->epSquare)] : 0;
+
+    return prefetch_key(m) ^ ep;
+}
+
 // Helper used to do/undo a castling move. This is a bit
 // tricky in Chess960 where from/to squares can overlap.
 template<bool Do>
@@ -1575,7 +1596,7 @@ void Position::do_null_move() {
 
     sideToMove = ~sideToMove;
 
-    set_extra_bitboards();
+    clear_extra_bitboards();
 
     st->repetition = 0;
 
