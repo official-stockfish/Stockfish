@@ -1295,6 +1295,17 @@ class TestBenchFile(metaclass=OrderedClassMembers):
         self._bench("empty.epd", "")
         assert self.stockfish.process.returncode == 0
 
+    def test_whitespace_only_lines(self):
+        pathlib.Path("blank.epd").write_bytes(
+            b"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1\r\n"
+            b"\r\n \t \r\n"
+            b"rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1\r\n"
+        )
+        self.stockfish = Stockfish("bench 16 1 1 blank.epd perft".split(), True)
+        assert self.stockfish.process.returncode == 0
+        assert self.stockfish.process.stdout.splitlines().count("Nodes searched: 20") == 2
+        assert "Nodes searched  : 40" in self.stockfish.process.stderr.splitlines()
+
     def test_malformed_fen(self):
         self._bench("bad.epd", "not a valid fen\n", expect_failure=True)
         assert self.stockfish.process.returncode != 0
