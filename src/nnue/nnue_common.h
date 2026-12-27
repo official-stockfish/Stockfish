@@ -185,6 +185,15 @@ struct RowLists {
             prefetch(r + line * CacheLineSize);
         return r;
     }
+
+    // Changes the rows of threats and pawn pairs over to those of the other perspective: another
+    // one of the same block of four, see FullThreats
+    void turn(bool sameHalf) {
+        const std::uintptr_t change = (sameHalf ? 1 : 3) * RowSize;
+
+        for (const i8** r = removed; r < added; ++r)
+            *r = reinterpret_cast<const i8*>(reinterpret_cast<std::uintptr_t>(*r) ^ change);
+    }
 };
 
 }  // namespace Stockfish::Eval::NNUE

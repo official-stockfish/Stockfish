@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdint>
 #include <new>
 
 #include "../bitboard.h"
@@ -47,12 +48,10 @@ void update_accumulator_incremental(Color                     perspective,
                                     const AccumulatorState&   computed);
 
 void update_accumulator_incremental_both(const FeatureTransformer& featureTransformer,
-                                         Square                    white_ksq,
-                                         Square                    black_ksq,
-                                         int                       whiteBlock,
-                                         int                       blackBlock,
-                                         AccumulatorState&         target_state,
-                                         const AccumulatorState&   computed);
+                                         const Square (&ksq)[COLOR_NB],
+                                         const int (&psqBlock)[COLOR_NB],
+                                         AccumulatorState&       target_state,
+                                         const AccumulatorState& computed);
 
 void update_accumulator_refresh_cache(Color                     perspective,
                                       const FeatureTransformer& featureTransformer,
@@ -210,23 +209,22 @@ void AccumulatorStack::forward_update_incremental_both(const Position&          
     assert(accumulators[white_begin].computed[WHITE]);
     assert(accumulators[black_begin].computed[BLACK]);
 
-    const Square white_ksq    = pos.square<KING>(WHITE);
-    const Square black_ksq    = pos.square<KING>(BLACK);
-    const int    whiteBlock   = PSQFeatureSet::block(pos, WHITE);
-    const int    blackBlock   = PSQFeatureSet::block(pos, BLACK);
-    const usize  shared_begin = std::max(white_begin, black_begin);
+    const Square ksq[COLOR_NB]      = {pos.square<KING>(WHITE), pos.square<KING>(BLACK)};
+    const int    psqBlock[COLOR_NB] = {PSQFeatureSet::block(pos, WHITE),
+                                       PSQFeatureSet::block(pos, BLACK)};
+    const usize  shared_begin       = std::max(white_begin, black_begin);
 
     // Catch up the lagging perspective, then traverse the common suffix once.
     for (usize next = white_begin + 1; next <= shared_begin; ++next)
-        update_accumulator_incremental<true>(WHITE, featureTransformer, white_ksq, whiteBlock,
+        update_accumulator_incremental<true>(WHITE, featureTransformer, ksq[WHITE], psqBlock[WHITE],
                                              accumulators[next], accumulators[next - 1]);
     for (usize next = black_begin + 1; next <= shared_begin; ++next)
-        update_accumulator_incremental<true>(BLACK, featureTransformer, black_ksq, blackBlock,
+        update_accumulator_incremental<true>(BLACK, featureTransformer, ksq[BLACK], psqBlock[BLACK],
                                              accumulators[next], accumulators[next - 1]);
 
     for (usize next = shared_begin + 1; next < size; ++next)
-        update_accumulator_incremental_both(featureTransformer, white_ksq, black_ksq, whiteBlock,
-                                            blackBlock, accumulators[next], accumulators[next - 1]);
+        update_accumulator_incremental_both(featureTransformer, ksq, psqBlock, accumulators[next],
+                                            accumulators[next - 1]);
 
     assert(latest().computed[WHITE]);
     assert(latest().computed[BLACK]);
@@ -555,38 +553,49 @@ void update_accumulator_incremental(Color                     perspective,
     target_state.computed[perspective] = true;
 }
 
+// First the side of the player who moved: most of the threats that change are those of their own
+// pieces, and the first row of a block is the one for the side of the attacker
 void update_accumulator_incremental_both(const FeatureTransformer& featureTransformer,
-                                         Square                    white_ksq,
-                                         Square                    black_ksq,
-                                         int                       whiteBlock,
-                                         int                       blackBlock,
-                                         AccumulatorState&         target_state,
-                                         const AccumulatorState&   computed) {
+                                         const Square (&ksq)[COLOR_NB],
+                                         const int (&psqBlock)[COLOR_NB],
+                                         AccumulatorState&       target_state,
+                                         const AccumulatorState& computed) {
 
     assert(computed.computed[WHITE]);
     assert(computed.computed[BLACK]);
     assert(!target_state.computed[WHITE]);
     assert(!target_state.computed[BLACK]);
 
+    const Color first  = color_of(target_state.dirtyPiece.pc);
+    const Color second = ~first;
+
     const auto* thrWeights = featureTransformer.threatAndPpWeights.data();
-    RowLists    white, black;
+    RowLists    lists;
 
-    PSQFeatureSet::list_changed_rows(WHITE, white_ksq, target_state.dirtyPiece,
-                                     featureTransformer.psq_weights(whiteBlock), white, false);
-    PSQFeatureSet::list_changed_rows(BLACK, black_ksq, target_state.dirtyPiece,
-                                     featureTransformer.psq_weights(blackBlock), black, false);
-    ThreatFeatureSet::list_changed_rows_both(white_ksq, black_ksq, target_state.dirtyThreats,
-                                             thrWeights, white, black);
-    PairFeatureSet::list_changed_rows_both(white_ksq, black_ksq, target_state.dirtyPawnPairs,
-                                           thrWeights, white, black);
+    // RowLists::turn() works on the addresses
+    assert(reinterpret_cast<std::uintptr_t>(thrWeights) % (4 * RowLists::RowSize) == 0);
 
-    update_accumulator(computed.accumulation[WHITE].data(), target_state.accumulation[WHITE].data(),
-                       white);
-    update_accumulator(computed.accumulation[BLACK].data(), target_state.accumulation[BLACK].data(),
-                       black);
+    ThreatFeatureSet::list_changed_rows(first, ksq[first], target_state.dirtyThreats, thrWeights,
+                                        lists, false);
+    PairFeatureSet::list_changed_rows(first, ksq[first], target_state.dirtyPawnPairs, thrWeights,
+                                      lists, false);
 
-    target_state.computed[WHITE] = true;
-    target_state.computed[BLACK] = true;
+    const auto removed = lists.removed, added = lists.added;
+    const auto update = [&](Color c) {
+        PSQFeatureSet::list_changed_rows(c, ksq[c], target_state.dirtyPiece,
+                                         featureTransformer.psq_weights(psqBlock[c]), lists, false);
+        update_accumulator(computed.accumulation[c].data(), target_state.accumulation[c].data(),
+                           lists);
+        target_state.computed[c] = true;
+    };
+
+    update(first);
+
+    // The same threats and pawn pairs as the other side sees them, and its own rows of the pieces
+    lists.removed = removed;
+    lists.added   = added;
+    lists.turn(OrientTBL[ksq[WHITE]] == OrientTBL[ksq[BLACK]]);
+    update(second);
 }
 
 Bitboard get_changed_pieces(const std::array<Piece, SQUARE_NB>& oldPieces,

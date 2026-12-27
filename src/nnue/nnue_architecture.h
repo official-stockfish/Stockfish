@@ -129,6 +129,15 @@ struct NetworkArchitecture {
         return outputValue;
     }
 
+    // Tells in which order the weights lie in memory
+    static usize get_layout_hash() {
+        usize h = 0;
+        hash_combine(h, decltype(fc_0)::get_layout_hash());
+        hash_combine(h, decltype(fc_1)::get_layout_hash());
+        hash_combine(h, decltype(fc_2)::get_layout_hash());
+        return h;
+    }
+
     usize get_content_hash() const {
         usize h = 0;
         hash_combine(h, fc_0.get_content_hash());

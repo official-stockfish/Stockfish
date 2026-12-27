@@ -210,6 +210,14 @@ class AffineTransform {
 #endif
     }
 
+    // Tells in which order the weights lie in memory
+    static usize get_layout_hash() {
+        usize h = 0;
+        for (IndexType i = 0; i < OutputDimensions * PaddedInputDimensions; ++i)
+            hash_combine(h, get_weight_index(i));
+        return h;
+    }
+
     // Read network parameters
     bool read_parameters(std::istream& stream) {
         read_little_endian<BiasType>(stream, biases, OutputDimensions);
