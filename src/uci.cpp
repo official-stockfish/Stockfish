@@ -221,7 +221,7 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
         else if (token == "mate")
             is >> limits.mate;
         else if (token == "perft")
-            is >> limits.perft;
+            is >> limits.perft.emplace();
         else if (token == "infinite")
             limits.infinite = 1;
         else if (token == "ponder")
@@ -491,7 +491,7 @@ void UCIEngine::setoption(std::istringstream& is) {
 }
 
 u64 UCIEngine::perft(const Search::LimitsType& limits) {
-    auto result = engine.perft(engine.fen(), limits.perft, engine.get_options()["UCI_Chess960"]);
+    auto result = engine.perft(engine.fen(), *limits.perft, engine.get_options()["UCI_Chess960"]);
     if (auto err = std::get_if<PositionSetError>(&result))
         terminate_on_critical_error(err->what());
 

@@ -513,6 +513,9 @@ class TestInteractive(metaclass=OrderedClassMembers):
         self.stockfish.send_command("ucinewgame")
         self.stockfish.send_command("position startpos")
 
+        self.stockfish.send_command("go perft 0")
+        self.stockfish.equals("Nodes searched: 1")
+
         self.stockfish.send_command("go perft 1")
         self.stockfish.equals("Nodes searched: 20")
 

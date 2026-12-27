@@ -151,7 +151,7 @@ Engine::perft(const std::string& fen, Depth depth, bool isChess960) {
 
 void Engine::go(Search::LimitsType& limits) {
     dirty = true;
-    assert(limits.perft == 0);
+    assert(!limits.perft);
     verify_network();
 
     threads.start_thinking(options, pos, limits);

@@ -63,7 +63,7 @@ perft(const std::string& fen, Depth depth, bool isChess960) {
     if (auto err = p->set(fen, isChess960))
         return {*err};
 
-    return perft<true>(*p, depth);
+    return depth == 0 ? 1 : perft<true>(*p, depth);
 }
 }
 
