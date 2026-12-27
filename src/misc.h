@@ -536,11 +536,14 @@ void move_to_front(std::vector<T>& vec, Predicate pred) {
 
 #if defined(__GNUC__)
     #define sf_always_inline inline __attribute__((always_inline))
+    #define sf_never_inline __attribute__((noinline))
 #elif defined(_MSC_VER)
     #define sf_always_inline __forceinline
+    #define sf_never_inline __declspec(noinline)
 #else
     // plain inline for other compilers
     #define sf_always_inline inline
+    #define sf_never_inline
 #endif
 
 #if defined(__clang__)
