@@ -1327,21 +1327,11 @@ def parse_args():
     parser.add_argument(
         "--suites",
         type=str,
-        default="",
         help="Run only the given test suites, e.g. --suites TestCLI,TestSyzygy (default: all)",
     )
     parser.add_argument("stockfish_path", type=str, help="Path to Stockfish binary")
 
-    return parser.parse_args()
-
-
-if __name__ == "__main__":
-    args = parse_args()
-
-    EPD.create_bench_epd()
-    Syzygy.download_syzygy()
-
-    framework = MiniTestFramework()
+    args = parser.parse_args()
 
     suites = [
         TestCLI,
@@ -1355,9 +1345,23 @@ if __name__ == "__main__":
         TestBenchFile,
     ]
 
-    if args.suites:
+    if args.suites is not None:
         wanted = {s.strip() for s in args.suites.split(",")}
+        unknown = wanted - {suite.__name__ for suite in suites}
+        if unknown:
+            parser.error(f"unknown test suite(s): {', '.join(map(repr, sorted(unknown)))}")
         suites = [suite for suite in suites if suite.__name__ in wanted]
+
+    return args, suites
+
+
+if __name__ == "__main__":
+    args, suites = parse_args()
+
+    EPD.create_bench_epd()
+    Syzygy.download_syzygy()
+
+    framework = MiniTestFramework()
 
     # Each test suite will be run inside a temporary directory
     framework.run(suites)
