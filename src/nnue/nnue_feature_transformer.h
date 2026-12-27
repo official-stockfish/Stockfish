@@ -137,10 +137,16 @@ class FeatureTransformer {
         permute<16, PackusEpi16Order>(biases);
 
         // With USE_PAIRED_WIDENING_ADD the unpack step is the inverse of the packus
-        // step, so we don't need to permute the weights at all
+        // step, so we don't need to permute the weights at all. But maddubs wants
+        // unsigned weights: store them with an offset of 128.
 #if !defined(USE_PAIRED_WIDENING_ADD)
         permute<8, PackusEpi16Order>(weights);
         permute<8, PackusEpi16Order>(threatAndPpWeights);
+#else
+        for (auto& weight : weights)
+            weight ^= -128;
+        for (auto& weight : threatAndPpWeights)
+            weight ^= -128;
 #endif
     }
 

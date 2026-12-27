@@ -116,9 +116,10 @@ sf_always_inline IndexType FullThreats::make_index(
          + threat_luts.lut2[type_of(attacker)][from_oriented][to_oriented];
 }
 
-// Get a list of indices for active features in ascending order
-
-void FullThreats::append_active_indices(Color perspective, const Position& pos, IndexList& active) {
+void FullThreats::list_active_rows(Color                   perspective,
+                                   const Position&         pos,
+                                   const ThreatWeightType* weights,
+                                   RowLists&               lists) {
     const Square   ksq                = pos.square<KING>(perspective);
     const Bitboard occupied           = pos.pieces();
     const Bitboard pawnTargets        = pos.pieces(KNIGHT, ROOK);
@@ -135,7 +136,7 @@ void FullThreats::append_active_indices(Color perspective, const Position& pos, 
             Piece     attacked = pos.piece_on(to);
             Piece     attacker = make_piece(c, PAWN);
             IndexType index    = make_index(perspective, attacker, from, to, attacked, ksq);
-            active.push_back_if_lt(index, Dimensions);
+            lists.push(RowLists::row(weights, index), true, index < Dimensions);
         }
     };
 
@@ -161,22 +162,19 @@ void FullThreats::append_active_indices(Color perspective, const Position& pos, 
                     Square    to       = pop_lsb(attacks);
                     Piece     attacked = pos.piece_on(to);
                     IndexType index    = make_index(perspective, attacker, from, to, attacked, ksq);
-                    active.push_back_if_lt(index, Dimensions);
+                    lists.push(RowLists::row(weights, index), true, index < Dimensions);
                 }
             }
         }
     }
 }
 
-// Get a list of indices for recently changed features
-
-void FullThreats::append_changed_indices(Color                   perspective,
-                                         Square                  ksq,
-                                         const DiffType&         diff,
-                                         IndexList&              removed,
-                                         IndexList&              added,
-                                         const ThreatWeightType* prefetchBase,
-                                         IndexType               prefetchStride) {
+void FullThreats::list_changed_rows(Color                   perspective,
+                                    Square                  ksq,
+                                    const DiffType&         diff,
+                                    const ThreatWeightType* weights,
+                                    RowLists&               lists,
+                                    bool                    takeBack) {
     const unsigned orient    = OrientTBL[ksq] ^ (56 * perspective);
     const unsigned pair_swap = 0x88 * perspective;
     const auto*    lut1_flat = &threat_luts.lut1[0][0];
@@ -191,25 +189,17 @@ void FullThreats::append_changed_indices(Color                   perspective,
 
         const IndexType index = lut1_flat[pair ^ pair_swap][from < to] + plut2[from][to];
 
-        if (prefetchBase)
-            prefetch_row(prefetchBase, index, prefetchStride);
-
-        if (raw >> 31)
-            added.push_back_if_lt(index, Dimensions);
-        else
-            removed.push_back_if_lt(index, Dimensions);
+        lists.push(RowLists::fetched_row(weights, index), dirty.add() != takeBack,
+                   index < Dimensions);
     }
 }
 
-void FullThreats::append_changed_indices_both(Square                  white_ksq,
-                                              Square                  black_ksq,
-                                              const DiffType&         diff,
-                                              IndexList&              white_removed,
-                                              IndexList&              white_added,
-                                              IndexList&              black_removed,
-                                              IndexList&              black_added,
-                                              const ThreatWeightType* prefetchBase,
-                                              IndexType               prefetchStride) {
+void FullThreats::list_changed_rows_both(Square                  white_ksq,
+                                         Square                  black_ksq,
+                                         const DiffType&         diff,
+                                         const ThreatWeightType* weights,
+                                         RowLists&               white_lists,
+                                         RowLists&               black_lists) {
     const unsigned w_orient  = OrientTBL[white_ksq];
     const unsigned b_orient  = OrientTBL[black_ksq] ^ 56;
     const auto*    lut1_flat = &threat_luts.lut1[0][0];
@@ -230,22 +220,10 @@ void FullThreats::append_changed_indices_both(Square                  white_ksq,
         const unsigned  b_to        = to ^ b_orient;
         const IndexType black_index = lut1_flat[pair ^ 0x88][b_from < b_to] + plut2[b_from][b_to];
 
-        if (prefetchBase)
-        {
-            prefetch_row(prefetchBase, white_index, prefetchStride);
-            prefetch_row(prefetchBase, black_index, prefetchStride);
-        }
-
-        if (raw >> 31)
-        {
-            white_added.push_back_if_lt(white_index, Dimensions);
-            black_added.push_back_if_lt(black_index, Dimensions);
-        }
-        else
-        {
-            white_removed.push_back_if_lt(white_index, Dimensions);
-            black_removed.push_back_if_lt(black_index, Dimensions);
-        }
+        white_lists.push(RowLists::fetched_row(weights, white_index), dirty.add(),
+                         white_index < Dimensions);
+        black_lists.push(RowLists::fetched_row(weights, black_index), dirty.add(),
+                         black_index < Dimensions);
     }
 }
 
