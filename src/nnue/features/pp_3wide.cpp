@@ -119,7 +119,7 @@ std::vector<u16> PP_3Wide::features_of_rows() {
                         for (int mirror : {0, 1})
                         {
                             const IndexType n0 = id(color, a ^ (7 * mirror));
-                            const IndexType n1 = id(color ^ mixed, b ^ (7 * mirror));
+                            const IndexType n1 = id(color ^ int(mixed), b ^ (7 * mirror));
                             const IndexType hi = std::max(n0, n1), lo = std::min(n0, n1);
 
                             features[(row ^ color ^ (2 * mirror)) - IndexBase] =

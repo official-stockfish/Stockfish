@@ -112,7 +112,11 @@ constexpr ThreatLUTs threat_luts = init_threat_luts();
 // Number of a feature for White with her king on the files e to h, Dimensions or more if there is
 // no such feature. Two pieces of the same type threaten each other, and of these two threats only
 // the one downwards is a feature.
-static IndexType feature_index(Piece attacker, Square from, Square to, Piece attacked) {
+// Not inlined: MSVC would calculate wrong rows in the loop of features_of_rows().
+static sf_never_inline IndexType feature_index(Piece  attacker,
+                                               Square from,
+                                               Square to,
+                                               Piece  attacked) {
     return threat_luts.lut1[attacker][attacked][from < to]
          + threat_luts.lut2[type_of(attacker)][from][to];
 }
