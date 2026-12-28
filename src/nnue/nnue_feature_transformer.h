@@ -26,6 +26,8 @@
 #include <cstring>
 #include <iosfwd>
 #include <iterator>
+#include <numeric>
+#include <vector>
 
 #include "../position.h"
 #include "../types.h"
@@ -84,13 +86,11 @@ class FeatureTransformer {
     static constexpr IndexType ThreatAndPpDimensions = ThreatInputDimensions + PairInputDimensions;
     static constexpr IndexType InputDimensions       = PsqDimensions + ThreatAndPpDimensions;
     static constexpr IndexType OutputDimensions      = HalfDimensions;
-    static constexpr IndexType ThreatWeightSize      = ThreatInputDimensions * HalfDimensions;
-    static constexpr IndexType PairWeightSize        = PairInputDimensions * HalfDimensions;
-    static constexpr IndexType ThreatAndPpWeightSize = ThreatAndPpDimensions * HalfDimensions;
+    static constexpr IndexType ThreatAndPpRows = ThreatInputDimensions + PairFeatureSet::RowCount;
 
     using BiasesArray            = std::array<BiasType, HalfDimensions>;
     using WeightArray            = std::array<WeightType, HalfDimensions * PsqDimensions>;
-    using ThreatAndPpWeightArray = std::array<ThreatWeightType, ThreatAndPpWeightSize>;
+    using ThreatAndPpWeightArray = std::array<ThreatWeightType, ThreatAndPpRows * HalfDimensions>;
 
     // Size of forward propagation buffer
     static constexpr usize BufferSize = OutputDimensions * sizeof(OutputType);
@@ -133,38 +133,82 @@ class FeatureTransformer {
              ^ (OutputDimensions * 2);
     }
 
-    void permute_weights() {
-        permute<16, PackusEpi16Order>(biases);
+    template<usize N>
+    static void arrange_biases(std::array<BiasType, N>& values) {
+        permute<16, PackusEpi16Order>(values);
+    }
 
-        // With USE_PAIRED_WIDENING_ADD the unpack step is the inverse of the packus
-        // step, so we don't need to permute the weights at all. But maddubs wants
-        // unsigned weights: store them with an offset of 128.
+    // With USE_PAIRED_WIDENING_ADD the unpack step is the inverse of the packus
+    // step, so we don't need to permute the weights at all. But maddubs wants
+    // unsigned weights: store them with an offset of 128.
+    template<typename T, usize N>
+    static void arrange_weights(std::array<T, N>& values) {
 #if !defined(USE_PAIRED_WIDENING_ADD)
-        permute<8, PackusEpi16Order>(weights);
-        permute<8, PackusEpi16Order>(threatAndPpWeights);
+        permute<8, PackusEpi16Order>(values);
 #else
-        for (auto& weight : weights)
-            weight ^= -128;
-        for (auto& weight : threatAndPpWeights)
-            weight ^= -128;
+        for (auto& value : values)
+            value ^= -128;
 #endif
     }
 
-    ThreatWeightType* threatWeightData() { return threatAndPpWeights.data(); }
-    ThreatWeightType* pawnPairWeightData() { return threatWeightData() + ThreatWeightSize; }
+    // Reads the weights of one kind of features and puts every row where it belongs
+    template<typename FeatureSet>
+    static void read_rows(std::istream& stream, ThreatWeightType* rows) {
+        const auto  features = FeatureSet::features_of_rows();
+        const usize count    = features.size();
+
+        std::vector<usize> rowOf(FeatureSet::Dimensions, count);
+        for (usize row = count; row-- > 0;)
+            rowOf[features[row]] = row;
+
+        // Some features have several rows, others none
+        std::array<ThreatWeightType, HalfDimensions> unused;
+        for (const usize row : rowOf)
+            read_little_endian(stream, row < count ? &rows[row * HalfDimensions] : unused.data(),
+                               HalfDimensions);
+
+        for (usize row = 0; row < count; ++row)
+            if (rowOf[features[row]] != row)
+                std::copy_n(&rows[rowOf[features[row]] * HalfDimensions], HalfDimensions,
+                            &rows[row * HalfDimensions]);
+    }
 
     // Read network parameters
     bool read_parameters(std::istream& stream) {
         read_little_endian(stream, biases.data(), HalfDimensions);
 
-        read_little_endian(stream, threatWeightData(), ThreatWeightSize);
-        read_little_endian(stream, pawnPairWeightData(), PairWeightSize);
+        read_rows<ThreatFeatureSet>(stream, threatAndPpWeights.data());
+        read_rows<PairFeatureSet>(stream, threatAndPpWeights.data()
+                                            + usize(ThreatInputDimensions) * HalfDimensions);
 
         read_little_endian(stream, weights.data(), weights.size());
 
-        permute_weights();
+        arrange_biases(biases);
+        arrange_weights(weights);
+        arrange_weights(threatAndPpWeights);
 
         return !stream.fail();
+    }
+
+    // Tells how the parameters lie in memory: what becomes of a few known values when they are
+    // loaded, and the order of the rows
+    static usize get_layout_hash() {
+        std::array<BiasType, 64>    someBiases{};
+        std::array<WeightType, 128> someWeights{};
+        std::iota(someBiases.begin(), someBiases.end(), BiasType(0));
+        std::iota(someWeights.begin(), someWeights.end(), WeightType(0));
+        arrange_biases(someBiases);
+        arrange_weights(someWeights);
+
+        usize h = get_raw_data_hash(someBiases);
+        hash_combine(h, get_raw_data_hash(someWeights));
+
+        for (const auto& features :
+             {ThreatFeatureSet::features_of_rows(), PairFeatureSet::features_of_rows()})
+            hash_combine(h, hash_bytes(reinterpret_cast<const char*>(features.data()),
+                                       features.size() * sizeof(features[0])));
+
+        return h;
     }
 
     usize get_content_hash() const {
@@ -375,11 +419,13 @@ class FeatureTransformer {
     alignas(CacheLineSize) BiasesArray biases;
     alignas(CacheLineSize) WeightArray weights;
 
-    // Threats and pawn-pair features are concatenated into one array to allow for a single index to address either.
-    // The first pawn-pair feature is at index ThreatFeatureSet::Dimensions.
+    // Rows of threats and pawn pairs are concatenated into one array to allow for a single index
+    // to address either. The first row of a pawn pair is at index ThreatFeatureSet::Dimensions.
+    // Blocks of four rows are aligned for RowLists::turn().
     static_assert(PairFeatureSet::IndexBase == ThreatFeatureSet::Dimensions);
+    static_assert(ThreatFeatureSet::Dimensions % 4 == 0);
 
-    alignas(CacheLineSize) ThreatAndPpWeightArray threatAndPpWeights;
+    alignas(4 * HalfDimensions) ThreatAndPpWeightArray threatAndPpWeights;
 };
 
 }  // namespace Stockfish::Eval::NNUE

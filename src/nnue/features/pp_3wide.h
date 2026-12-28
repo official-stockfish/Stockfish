@@ -19,6 +19,8 @@
 #ifndef NNUE_FEATURES_PP_3WIDE_INCLUDED
 #define NNUE_FEATURES_PP_3WIDE_INCLUDED
 
+#include <vector>
+
 #include "../../misc.h"
 #include "../../types.h"
 #include "../nnue_common.h"
@@ -36,7 +38,13 @@ class PP_3Wide {
     static constexpr IndexType PawnIds    = COLOR_NB * 48;
     static constexpr IndexType Dimensions = PawnIds * (PawnIds - 1) / 2;
 
-    // Pawn pair feature indices are concatenated to threats, so this must equal ThreatFeatureSet::Dimensions;
+    // The rows of weights are numbered in blocks of four like those of FullThreats: one block for
+    // every pair of squares, up to mirror images, of pawns of the same color, and one for pawns of
+    // different color. Returns the features of all rows, RowCount numbers.
+    static constexpr IndexType RowCount = 4 * (189 + 213);
+    static std::vector<u16>    features_of_rows();
+
+    // Pawn pair rows are concatenated to threats, so this must equal ThreatFeatureSet::Dimensions;
     // see nnue_feature_transformer.h
     static constexpr IndexType IndexBase = 59808;
     using DiffType                       = DirtyPawnPairs;
@@ -53,13 +61,6 @@ class PP_3Wide {
                                   const ThreatWeightType* weights,
                                   RowLists&               lists,
                                   bool                    takeBack);
-
-    static void list_changed_rows_both(Square                  white_ksq,
-                                       Square                  black_ksq,
-                                       const DiffType&         diff,
-                                       const ThreatWeightType* weights,
-                                       RowLists&               white_lists,
-                                       RowLists&               black_lists);
 };
 
 }  // namespace Stockfish::Eval::NNUE::Features

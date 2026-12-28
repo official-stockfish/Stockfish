@@ -19,7 +19,9 @@
 #include "pp_3wide.h"
 
 #include <algorithm>
-#include <cassert>
+#include <array>
+#include <initializer_list>
+#include <vector>
 
 #include "../../bitboard.h"
 #include "../../misc.h"
@@ -29,125 +31,102 @@
 
 namespace Stockfish::Eval::NNUE::Features {
 
-static constexpr IndexType make_pawn_id(Color color, Square square) {
-    assert(square >= SQ_A2 && square <= SQ_H7);
-    return 48 * int(color) + square - SQ_A2;
-}
+namespace {
 
-static constexpr IndexType pp_idx(IndexType a, IndexType b) {
-    const IndexType hi = std::max(a, b);
-    const IndexType lo = std::min(a, b);
-    return hi * (hi - 1) / 2 + lo + PP_3Wide::IndexBase;
-}
+// Numbers of the rows for White if the first pawn is white, ^ 1 if it is black; 0 for what is no
+// pair. A pair may be looked at from both of its pawns, that leads to the same row.
+struct PairRows {
+    // [different colors][white pawn][partner], squares as the side of each pawn sees them
+    std::array<u16, 2 * SQUARE_NB * SQUARE_NB> numbers{};
+    IndexType                                  end = PP_3Wide::IndexBase;
 
-#ifdef USE_AVX512ICL
-static inline __m256i pp_idx_epi16(__m256i a, __m256i b) {
-    const __m256i hi   = _mm256_max_epu16(a, b);
-    const __m256i lo   = _mm256_min_epu16(a, b);
-    const __m256i prod = _mm256_mullo_epi16(hi, _mm256_sub_epi16(hi, _mm256_set1_epi16(1)));
-    return _mm256_add_epi16(_mm256_add_epi16(_mm256_srli_epi16(prod, 1), lo),
-                            _mm256_set1_epi16(i16(PP_3Wide::IndexBase)));
-}
-#endif
-
-// Calls push(i, index) for perspective number i and every pair of the updated pawns with each other
-// and with the unchanged ones
-template<usize N, typename Push>
-static void for_each_pair(Color perspective,
-                          const Square (&ksq)[N],
-                          Bitboard updated,
-                          Bitboard pawnsW,
-                          Bitboard pawnsB,
-                          Push&&   push) {
-    static_assert(N == 1 || N == 2);
-
-    if (!updated)
-        return;
-
-    u8 orientation[N];
-    for (usize i = 0; i < N; ++i)
-        orientation[i] = OrientTBL[ksq[i]] ^ u8(56 * (perspective ^ i));
-
-#ifdef USE_AVX512ICL
-    __m512i ids[N];
-    for (usize i = 0; i < N; ++i)
-    {
-        const Bitboard enemy    = (perspective ^ i) == WHITE ? pawnsB : pawnsW;
-        const __m512i  adjusted = _mm512_sub_epi8(
-          _mm512_xor_si512(AllSquares, _mm512_set1_epi8(orientation[i])), _mm512_set1_epi8(8));
-        ids[i] = _mm512_mask_add_epi8(adjusted, enemy, adjusted, _mm512_set1_epi8(48));
+    static constexpr usize index(bool mixed, int pawn, int partner) {
+        return (mixed * SQUARE_NB + pawn) * SQUARE_NB + partner;
     }
-#endif
+};
 
-    // Enumerate changed pawns and their partners once for all requested perspectives.
+constexpr PairRows pair_rows = [] {
+    PairRows t{};
+
+    for (bool mixed : {false, true})
+        for (int a = SQ_A2; a <= SQ_H7; ++a)
+            for (int b = SQ_A2; b <= SQ_H7; ++b)
+            {
+                const int files = (a & 7) - (b & 7);
+                if (files < -1 || files > 1 || (a == b && !mixed)
+                    || t.numbers[PairRows::index(mixed, a, b)])
+                    continue;
+
+                // The next block of four rows: the pair, seen from its other pawn, and the mirror
+                // images of both
+                const auto set = [&](int pawn, int partner, int row) {
+                    u16& number = t.numbers[PairRows::index(mixed, pawn, partner)];
+                    if (!number)
+                        number = u16(t.end + (row ^ (t.end / 2 & 2)));
+                };
+                set(a, b, 0);
+                set(b, a, mixed);
+                set(a ^ 7, b ^ 7, 2);
+                set(b ^ 7, a ^ 7, 2 + mixed);
+                t.end += 4;
+            }
+
+    return t;
+}();
+
+static_assert(pair_rows.end == PP_3Wide::IndexBase + PP_3Wide::RowCount);
+
+// Calls push(row) for the pairs of the updated pawns with each other and with the unchanged ones
+template<typename Push>
+sf_always_inline void for_each_pair(
+  Color perspective, Square ksq, Bitboard updated, Bitboard pawnsW, Bitboard pawnsB, Push push) {
+
+    const int      mirror    = OrientTBL[ksq];
     const Bitboard unchanged = (pawnsW | pawnsB) & ~updated;
     for (Bitboard u = updated; u;)
     {
         const Square   a        = pop_lsb(u);
         const Bitboard partners = pawn_pair_bb(a) & (unchanged | u);
-        if (!partners)
-            continue;
+        const Color    color    = pawnsB & a ? BLACK : WHITE;
 
-#ifdef USE_AVX512ICL
-        const int n = popcount(partners);
-        assert(n <= 16);
-
-        for (usize i = 0; i < N; ++i)
-        {
-            const Bitboard enemy = (perspective ^ i) == WHITE ? pawnsB : pawnsW;
-            const u16      aId   = u16(((u8(a) ^ orientation[i]) - 8) + ((enemy & a) ? 48 : 0));
-            const __m256i  pids  = _mm256_cvtepu8_epi16(
-              _mm512_castsi512_si128(_mm512_maskz_compress_epi8(partners, ids[i])));
-
-            alignas(32) u16 feats[16];
-            _mm256_store_si256(reinterpret_cast<__m256i*>(feats),
-                               pp_idx_epi16(_mm256_set1_epi16(aId), pids));
-            for (int k = 0; k < n; ++k)
-                push(i, feats[k]);
-        }
-#else
-        const Color aCol = (pawnsB & a) ? BLACK : WHITE;
-        IndexType   aId[N];
-        for (usize i = 0; i < N; ++i)
-            aId[i] = make_pawn_id(Color(aCol ^ perspective ^ i), Square(u8(a) ^ orientation[i]));
-
-        const auto pair = [&](Square to, Color pairedColor) {
-            for (usize i = 0; i < N; ++i)
-                push(i, pp_idx(aId[i], make_pawn_id(Color(pairedColor ^ perspective ^ i),
-                                                    Square(u8(to) ^ orientation[i]))));
+        const auto pairs = [&](Bitboard others, Color c) {
+            const u16* numbers =
+              &pair_rows.numbers[PairRows::index(c != color, int(a) ^ mirror ^ (56 * color), 0)];
+            while (others)
+                push(numbers[int(pop_lsb(others)) ^ mirror ^ (56 * c)] ^ color ^ perspective);
         };
 
-        for (Bitboard pb = pawnsB & partners; pb;)
-            pair(pop_lsb(pb), BLACK);
-        for (Bitboard pw = pawnsW & partners; pw;)
-            pair(pop_lsb(pw), WHITE);
-#endif
+        pairs(pawnsB & partners, BLACK);
+        pairs(pawnsW & partners, WHITE);
     }
 }
 
-template<usize N>
-static void list_changed_rows_impl(Color perspective,
-                                   const Square (&ksq)[N],
-                                   const PP_3Wide::DiffType& diff,
-                                   const ThreatWeightType*   weights,
-                                   RowLists* const (&lists)[N],
-                                   bool takeBack) {
-    const Bitboard whiteBefore = diff.before[WHITE];
-    const Bitboard blackBefore = diff.before[BLACK];
-    const Bitboard whiteAfter  = diff.after[WHITE];
-    const Bitboard blackAfter  = diff.after[BLACK];
+}  // namespace
 
-    if (whiteBefore == whiteAfter && blackBefore == blackAfter)
-        return;
+std::vector<u16> PP_3Wide::features_of_rows() {
+    std::vector<u16> features(RowCount);
 
-    for_each_pair<N>(perspective, ksq, (whiteAfter & ~whiteBefore) | (blackAfter & ~blackBefore),
-                     whiteAfter, blackAfter, [&](usize i, IndexType index) {
-                         lists[i]->push(RowLists::fetched_row(weights, index), !takeBack);
-                     });
-    for_each_pair<N>(perspective, ksq, (whiteBefore & ~whiteAfter) | (blackBefore & ~blackAfter),
-                     whiteBefore, blackBefore, [&](usize i, IndexType index) {
-                         lists[i]->push(RowLists::fetched_row(weights, index), takeBack);
-                     });
+    // Number of a pawn for White: those of the other side come behind her own
+    const auto id = [](int color, int square) {
+        return IndexType(color == WHITE ? square : PawnIds / 2 + (square ^ 56)) - SQ_A2;
+    };
+
+    for (int color : {WHITE, BLACK})
+        for (bool mixed : {false, true})
+            for (int a = SQ_A2; a <= SQ_H7; ++a)
+                for (int b = SQ_A2; b <= SQ_H7; ++b)
+                    if (const int row = pair_rows.numbers[PairRows::index(mixed, a, b)])
+                        for (int mirror : {0, 1})
+                        {
+                            const IndexType n0 = id(color, a ^ (7 * mirror));
+                            const IndexType n1 = id(color ^ int(mixed), b ^ (7 * mirror));
+                            const IndexType hi = std::max(n0, n1), lo = std::min(n0, n1);
+
+                            features[(row ^ color ^ (2 * mirror)) - IndexBase] =
+                              u16(hi * (hi - 1) / 2 + lo);
+                        }
+
+    return features;
 }
 
 void PP_3Wide::list_active_rows(Color                   perspective,
@@ -157,9 +136,8 @@ void PP_3Wide::list_active_rows(Color                   perspective,
     const Bitboard white = pos.pieces(WHITE, PAWN);
     const Bitboard black = pos.pieces(BLACK, PAWN);
 
-    for_each_pair<1>(
-      perspective, {pos.square<KING>(perspective)}, white | black, white, black,
-      [&](usize, IndexType index) { lists.push(RowLists::row(weights, index), true); });
+    for_each_pair(perspective, pos.square<KING>(perspective), white | black, white, black,
+                  [&](IndexType index) { lists.push(RowLists::row(weights, index), true); });
 }
 
 void PP_3Wide::list_changed_rows(Color                   perspective,
@@ -168,17 +146,20 @@ void PP_3Wide::list_changed_rows(Color                   perspective,
                                  const ThreatWeightType* weights,
                                  RowLists&               lists,
                                  bool                    takeBack) {
-    list_changed_rows_impl<1>(perspective, {ksq}, diff, weights, {&lists}, takeBack);
-}
+    const auto& before = diff.before;
+    const auto& after  = diff.after;
 
-void PP_3Wide::list_changed_rows_both(Square                  white_ksq,
-                                      Square                  black_ksq,
-                                      const DiffType&         diff,
-                                      const ThreatWeightType* weights,
-                                      RowLists&               white_lists,
-                                      RowLists&               black_lists) {
-    list_changed_rows_impl<2>(WHITE, {white_ksq, black_ksq}, diff, weights,
-                              {&white_lists, &black_lists}, false);
+    if (before[WHITE] == after[WHITE] && before[BLACK] == after[BLACK])
+        return;
+
+    for_each_pair(
+      perspective, ksq, (after[WHITE] & ~before[WHITE]) | (after[BLACK] & ~before[BLACK]),
+      after[WHITE], after[BLACK],
+      [&](IndexType index) { lists.push(RowLists::fetched_row(weights, index), !takeBack); });
+    for_each_pair(
+      perspective, ksq, (before[WHITE] & ~after[WHITE]) | (before[BLACK] & ~after[BLACK]),
+      before[WHITE], before[BLACK],
+      [&](IndexType index) { lists.push(RowLists::fetched_row(weights, index), takeBack); });
 }
 
 }  // namespace Stockfish::Eval::NNUE::Features

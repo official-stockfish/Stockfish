@@ -72,6 +72,9 @@ class Network {
 
     usize get_content_hash() const;
 
+    // Differs between builds that store the same parameters differently
+    static usize get_layout_hash();
+
     Value evaluate(const Position&    pos,
                    AccumulatorStack&  accumulatorStack,
                    AccumulatorCaches& cache) const;

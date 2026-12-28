@@ -299,8 +299,10 @@ LazyNumaReplicatedSystemWide<NN::Network> Engine::load_default_network() {
     {
         usize id = hash_string(EvalFileDefaultName);
 
-        // Another version at the same path may store the network differently.
+        // Another build at the same path may store the network differently, and its version can
+        // have the same name.
         hash_combine(id, hash_string(engine_version_info()));
+        hash_combine(id, NN::Network::get_layout_hash());
 
 #if defined(ARCH)
         // A universal binary holds several architectures, which store the network differently.

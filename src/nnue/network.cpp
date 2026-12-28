@@ -285,6 +285,13 @@ usize Network::get_content_hash() const {
     return h;
 }
 
+usize Network::get_layout_hash() {
+    usize h = FeatureTransformer::get_layout_hash();
+    hash_combine(h, NetworkArchitecture::get_layout_hash());
+    hash_combine(h, sizeof(Network));
+    return h;
+}
+
 // Read network header. It also holds a text description of the net, which the
 // engine does not use, so the description is skipped.
 bool Network::read_header(std::istream& stream, u32* hashValue) const {
