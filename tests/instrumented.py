@@ -808,6 +808,26 @@ class TestInteractive(metaclass=OrderedClassMembers):
 
         self.stockfish.send_command("setoption name Skill Level value 20")
 
+    def test_limit_strength_elementary_mates(self):
+        # Each position has a unique mate in one. Check the actual move, since
+        # the search can report the mate before the skill pick replaces it.
+        self.stockfish.send_command("setoption name UCI_LimitStrength value true")
+        self.stockfish.send_command("setoption name UCI_Elo value 1600")
+        try:
+            for fen, move in [
+                ("7k/5R2/6K1/8/8/8/8/8 w - - 0 1", "f7f8"),
+                ("8/8/8/8/8/6k1/5r2/7K b - - 0 1", "f2f1"),
+                ("7k/8/5K2/6Q1/8/8/8/8 w - - 0 1", "g5g7"),
+                ("8/8/8/8/6q1/5k2/8/7K b - - 0 1", "g4g2"),
+            ]:
+                self.stockfish.send_command("ucinewgame")
+                self.stockfish.send_command(f"position fen {fen}")
+                self.stockfish.send_command("go depth 12")
+                self.stockfish.expect_for_line_matching("bestmove *", f"bestmove {move}")
+        finally:
+            self.stockfish.send_command("setoption name UCI_LimitStrength value false")
+            self.stockfish.send_command("setoption name UCI_Elo value 1320")
+
 
 class TestSyzygy(metaclass=OrderedClassMembers):
     def beforeAll(self):

@@ -663,8 +663,10 @@ bool Search::Worker::iterative_deepening() {
 
     mainThread->previousTimeReduction = timeReduction;
 
-    // If the skill level is enabled, swap the best PV line with the sub-optimal one
-    if (skill.enabled())
+    // Keep the searched move when mating a bare king with a rook or queen.
+    if (skill.enabled()
+        && !(rootPos.count<ALL_PIECES>() == 3
+             && rootPos.pieces(rootPos.side_to_move(), ROOK, QUEEN)))
     {
         Move pick = skill.best ? skill.best : skill.pick_best(rootMoves, multiPV);
         if (pick != rootMoves[0].pv[0])
