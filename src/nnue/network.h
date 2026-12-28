@@ -92,8 +92,6 @@ class Network {
     void load_internal(EvalFile&);
 
    private:
-    void initialize();
-
     bool load(std::istream&);
 
     bool read_header(std::istream&, u32*) const;

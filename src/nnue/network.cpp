@@ -243,7 +243,6 @@ void Network::load_internal(EvalFile& evalFile) {
        public:
         MemoryBuffer(char* p, usize n) {
             setg(p, p, p + n);
-            setp(p, p + n);
         }
     };
 
@@ -261,13 +260,8 @@ void Network::load_internal(EvalFile& evalFile) {
         evalFile.current = evalFile.defaultName;
 }
 
-
-void Network::initialize() { initialized = true; }
-
-
 bool Network::load(std::istream& stream) {
-    initialize();
-
+    initialized = true;
     return read_parameters(stream);
 }
 
