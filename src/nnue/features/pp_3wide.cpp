@@ -20,7 +20,7 @@
 
 #include <algorithm>
 #include <array>
-#include <cassert>
+#include <initializer_list>
 #include <vector>
 
 #include "../../bitboard.h"
