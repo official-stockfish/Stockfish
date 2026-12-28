@@ -1067,17 +1067,9 @@ class NumaConfig {
         // We try to gather this information from the sysfs first
         // https://www.kernel.org/doc/Documentation/ABI/stable/sysfs-devices-node
 
-        bool useFallback = false;
-        auto fallback    = [&]() {
-            useFallback = true;
-            cfg         = empty();
-        };
-
         // /sys/devices/system/node/online contains information about active NUMA nodes
         auto nodeIdsStr = read_file_to_string("/sys/devices/system/node/online");
-        if (!nodeIdsStr.has_value() || nodeIdsStr->empty())
-            fallback();
-        else
+        if (nodeIdsStr.has_value() && !nodeIdsStr->empty())
         {
             remove_whitespace(*nodeIdsStr);
             for (usize n : indices_from_shortened_string(*nodeIdsStr))
@@ -1091,7 +1083,7 @@ class NumaConfig {
                 // to have some whitespace, so we need to handle that.
                 if (!cpuIdsStr.has_value())
                 {
-                    fallback();
+                    cfg = empty();
                     break;
                 }
                 else
@@ -1102,13 +1094,6 @@ class NumaConfig {
                             cfg.add_cpu_to_node(n, c);
                 }
             }
-        }
-
-        if (useFallback)
-        {
-            for (CpuIndex c = 0; c < SYSTEM_THREADS_NB; ++c)
-                if (is_cpu_allowed(c))
-                    cfg.add_cpu_to_node(NumaIndex{0}, c);
         }
 
 #elif defined(_WIN64)
@@ -1138,6 +1123,13 @@ class NumaConfig {
         abort();  // should not reach here
 
 #endif
+
+        if (cfg.num_cpus() == 0)
+        {
+            for (CpuIndex c = 0; c < SYSTEM_THREADS_NB; ++c)
+                if (is_cpu_allowed(c))
+                    cfg.add_cpu_to_node(NumaIndex{0}, c);
+        }
 
         return cfg;
     }
