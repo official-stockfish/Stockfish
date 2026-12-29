@@ -231,6 +231,11 @@ def _windows_set_affinity(pid, cpus):
         kernel32.CloseHandle(handle)
 
 
+def affinity_supported():
+    """Whether set_cpu_affinity() is implemented for this platform"""
+    return hasattr(os, "sched_setaffinity") or os.name == "nt"
+
+
 def set_cpu_affinity(pid, cpus):
     """Pin a process to the given cpus (linux and windows)"""
     if hasattr(os, "sched_setaffinity"):
@@ -449,7 +454,7 @@ def run_engine(engine, commands, cpus=None):
     try:
         # The engine idles until it receives input, so pinning it now
         # cannot race with the benchmark itself.
-        if cpus is not None:
+        if cpus is not None and affinity_supported():
             try:
                 set_cpu_affinity(proc.pid, cpus)
             except (AttributeError, OSError) as e:
@@ -637,17 +642,21 @@ def main():
     else:
         cpu_sets = None
 
+    if not affinity_supported():
+        print("Warning: no cpu affinity support on this platform, running unpinned")
+
     # the engines can run concurrently if each engine fits with its
     # threads on its own set of cores
     if cpu_sets is not None and threads <= cores_per_set:
-        print(f"Isolating engines per {level}")
-        print("CPU sets:")
-        for s in cpu_sets:
-            print(
-                textwrap.fill(
-                    str(s), width=76, initial_indent="  ", subsequent_indent="  "
+        if affinity_supported():
+            print(f"Isolating engines per {level}")
+            print("CPU sets:")
+            for s in cpu_sets:
+                print(
+                    textwrap.fill(
+                        str(s), width=76, initial_indent="  ", subsequent_indent="  "
+                    )
                 )
-            )
         sequential = False
     else:
         if cpu_sets is None:
