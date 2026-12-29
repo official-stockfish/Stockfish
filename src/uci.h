@@ -68,7 +68,6 @@ class UCIEngine {
     void benchmark(std::istream& args);
     void position(std::istringstream& is);
     void setoption(std::istringstream& is);
-    void apply_idle(const std::function<void()>& mutate);
     u64  perft(const Search::LimitsType&);
 
     static void on_update_no_moves(const Engine::InfoShort& info);

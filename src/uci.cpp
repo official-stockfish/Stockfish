@@ -118,12 +118,8 @@ void UCIEngine::loop() {
             engine.set_ponderhit(false);
 
         else if (token == "uci")
-        {
             sync_cout << "id name " << engine_info(true) << "\n"
-                      << engine.get_options() << sync_endl;
-
-            sync_cout << "uciok" << sync_endl;
-        }
+                      << engine.get_options() << "\nuciok" << sync_endl;
 
         else if (token == "setoption")
             setoption(is);
@@ -480,14 +476,10 @@ void UCIEngine::benchmark(std::istream& args) {
     init_search_update_listeners();
 }
 
-void UCIEngine::apply_idle(const std::function<void()>& mutate) {
+void UCIEngine::setoption(std::istringstream& is) {
     engine.stop();
     engine.wait_for_search_finished();
-    mutate();
-}
-
-void UCIEngine::setoption(std::istringstream& is) {
-    apply_idle([&] { engine.get_options().setoption(is); });
+    engine.get_options().setoption(is);
 }
 
 u64 UCIEngine::perft(const Search::LimitsType& limits) {
