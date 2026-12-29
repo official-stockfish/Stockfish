@@ -356,7 +356,10 @@ auto windows_try_with_large_page_privileges([[maybe_unused]] FuncYesT&& fyes, Fu
         return fno();
 
     if (!LookupPrivilegeValueA_f(nullptr, "SeLockMemoryPrivilege", &luid))
+    {
+        CloseHandle(hProcessToken);
         return fno();
+    }
 
     TOKEN_PRIVILEGES tp{};
     TOKEN_PRIVILEGES prevTp{};
@@ -373,7 +376,10 @@ auto windows_try_with_large_page_privileges([[maybe_unused]] FuncYesT&& fyes, Fu
     if (!AdjustTokenPrivileges_f(hProcessToken, FALSE, &tp, sizeof(TOKEN_PRIVILEGES), &prevTp,
                                  &prevTpLen)
         || GetLastError() != ERROR_SUCCESS)
+    {
+        CloseHandle(hProcessToken);
         return fno();
+    }
 
     auto&& ret = fyes(largePageSize);
 
