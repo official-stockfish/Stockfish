@@ -24,12 +24,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <new>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -43,6 +45,7 @@
 #include "types.h"
 
 #include "memory.h"
+#include "misc.h"
 
 #if defined(_WIN32)
 
@@ -88,18 +91,17 @@ namespace Stockfish {
 
 // argv[0] CANNOT be used because we need to identify the executable.
 // argv[0] contains the command used to invoke it, which does not involve the full path.
-// Just using a path is not fully resilient either, as the executable could
-// have changed if it wasn't locked by the OS. Ideally we would hash the executable
-// but it's not really that important at this point.
-// If the path is longer than 4095 bytes the hash will be computed from an unspecified
-// amount of bytes of the path; in particular it can a hash of an empty string.
+// If the path is longer than 4095 characters it is cut off at an unspecified place; in particular
+// it can be empty.
 
-inline std::string getExecutablePathHash() {
-    char  executable_path[4096] = {0};
-    usize path_length           = 0;
+inline std::filesystem::path getExecutablePath() {
+    constexpr usize MaxPathLength = 4096;
+
+    std::filesystem::path::value_type executable_path[MaxPathLength] = {0};
+    usize                             path_length                    = 0;
 
 #if defined(_WIN32)
-    path_length = GetModuleFileNameA(NULL, executable_path, sizeof(executable_path));
+    path_length = GetModuleFileNameW(NULL, executable_path, DWORD(MaxPathLength));
 
 #elif defined(__APPLE__)
     u32 size = sizeof(executable_path);
@@ -143,7 +145,25 @@ inline std::string getExecutablePathHash() {
 #endif
 
     // In case of any error the path will be empty.
-    return std::string(executable_path, path_length);
+    return std::filesystem::path(executable_path, executable_path + path_length);
+}
+
+// The path alone does not tell which executable is running, as another build may have taken the
+// place of the one that was started. So its size and the time of its last change count as well. They
+// are read only once, for the same reason. If that fails, the path has to do.
+inline usize getExecutableHash() {
+    static const usize hash = [] {
+        const std::filesystem::path path = getExecutablePath();
+        std::error_code             ec;
+
+        usize h = std::filesystem::hash_value(path);
+        hash_combine(h, usize(std::filesystem::file_size(path, ec)));
+        hash_combine(h,
+                     usize(std::filesystem::last_write_time(path, ec).time_since_epoch().count()));
+        return h;
+    }();
+
+    return hash;
 }
 
 enum class SystemWideSharedConstantAllocationStatus {
@@ -531,7 +551,7 @@ struct SystemWideSharedConstant {
     // whether it succeeded. If it did not, the constant is left empty.
     template<typename InitFunc>
     SystemWideSharedConstant(usize content_id, usize discriminator, InitFunc&& init) {
-        usize executable_hash = hash_string(getExecutablePathHash());
+        usize executable_hash = getExecutableHash();
 
         char buf[1024];
         std::snprintf(buf, sizeof(buf), "Local\\sf_%zu$%zu$%zu", content_id, executable_hash,
