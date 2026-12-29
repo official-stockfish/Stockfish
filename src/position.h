@@ -41,7 +41,7 @@ struct SharedHistories;
 // its previous state when we retract a move. Whenever a move is made on the
 // board (by calling Position::do_move), a StateInfo object must be passed.
 
-struct StateInfo {
+struct alignas(64) StateInfo {
 
     // Copied when making a move
     Key    materialKey;
@@ -54,17 +54,21 @@ struct StateInfo {
     u16    repWindow;
     Square epSquare;
 
-    // Not copied when making a move (will be recomputed anyhow)
-    Key                key;
-    Bitboard           checkersBB;
-    Bitboard           blockersForKing[COLOR_NB];
-    Bitboard           pinners[COLOR_NB];
-    Bitboard           checkSquares[PIECE_TYPE_NB];
-    Bitboard           threats[PIECE_TYPE_NB];
-    Piece              capturedPiece;
-    int                repetition;
-    std::array<u8, 32> piecePlacement;
+    // Recomputed by every move, but they fill the first cache line
+    Piece capturedPiece;
+    int   repetition;
+
+    // Not copied when making a move (will be recomputed anyhow). A null move keeps the key.
+    Key      key;
+    Bitboard checkersBB;
+    Move     move;  // The move that led here, not set by a null move
+    Bitboard blockersForKing[COLOR_NB];
+    Bitboard pinners[COLOR_NB];
+    alignas(64) Bitboard checkSquares[PIECE_TYPE_NB];
+    Bitboard threats[PIECE_TYPE_NB];
 };
+
+static_assert(sizeof(StateInfo) == 256 && offsetof(StateInfo, key) == 64);
 
 // This error should be used whenever a position is suspected to be unsupported
 // by the engine. In particular positions that may cause hard errors like segmentation fault.
@@ -186,6 +190,7 @@ class Position {
     void compute_check_info() const;
     void compute_threats() const;
     bool gives_special_check(Move m) const;
+    bool same_placement(int plies, Square s1 = SQ_A1, Square s2 = SQ_A1) const;
 
     // Other helpers
     template<bool PutPiece, bool ComputeRay = true, class NoRaysContaining = std::nullptr_t>
