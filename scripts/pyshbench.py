@@ -143,10 +143,10 @@ def windows_topology():
     class CacheDescriptor(ctypes.Structure):
         _fields_ = [
             ("level", ctypes.c_ubyte),
-            ("type", ctypes.c_ubyte),  # 0: unified, 1: instruction, 2: data
             ("associativity", ctypes.c_ubyte),
             ("line_size", ctypes.c_ushort),
             ("size", ctypes.c_ulong),
+            ("type", ctypes.c_int),  # 0: unified, 1: instruction, 2: data
         ]
 
     class InfoUnion(ctypes.Union):
@@ -894,6 +894,12 @@ def main():
                 if m:
                     cpu = m.group(1)
                     break
+    elif os.name == "nt":
+        import winreg
+
+        key = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key) as k:
+            cpu = winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
     if cpu == "":
         cpu = "unknown"
     print("\nCPU:", len(groups), "x", cpu)
