@@ -654,10 +654,13 @@ class NumaConfig {
         NumaIndex n = 0;
         for (auto&& nodeStr : split(s, ":"))
         {
-            auto indices = indices_from_shortened_string(std::string(nodeStr));
-            if (!indices.empty())
+            auto indices = parse_indices(std::string(nodeStr), true);
+            if (!indices.has_value())
+                return std::nullopt;
+
+            if (!indices->empty())
             {
-                for (auto idx : indices)
+                for (auto idx : *indices)
                     if (!systemCfg.is_cpu_assigned(CpuIndex(idx))
                         || !cfg.add_cpu_to_node(n, CpuIndex(idx)))
                         return std::nullopt;
@@ -1020,6 +1023,12 @@ class NumaConfig {
     }
 
     static std::vector<usize> indices_from_shortened_string(const std::string& s) {
+        return *parse_indices(s, false);
+    }
+
+    // Entries that are neither an index nor a range "first-last" are skipped, or with
+    // strict make the whole list invalid. Empty entries are always skipped.
+    static std::optional<std::vector<usize>> parse_indices(const std::string& s, bool strict) {
         std::vector<usize> indices;
 
         if (s.empty())
@@ -1030,12 +1039,16 @@ class NumaConfig {
             if (ss.empty())
                 continue;
 
+            bool valid = false;
             auto parts = split(ss, "-");
             if (parts.size() == 1)
             {
                 auto c = str_to_size_t(std::string(parts[0]));
                 if (c.has_value())
+                {
                     indices.emplace_back(*c);
+                    valid = true;
+                }
             }
             else if (parts.size() == 2)
             {
@@ -1043,10 +1056,17 @@ class NumaConfig {
 
                 auto cfirst = str_to_size_t(std::string(parts[0]));
                 auto clast  = str_to_size_t(std::string(parts[1]));
-                if (cfirst.has_value() && clast.has_value() && *clast - *cfirst < MaxIndices)
+                if (cfirst.has_value() && clast.has_value() && *cfirst <= *clast
+                    && *clast - *cfirst < MaxIndices)
+                {
                     for (usize i = 0; i <= *clast - *cfirst; ++i)
                         indices.emplace_back(*cfirst + i);
+                    valid = true;
+                }
             }
+
+            if (strict && !valid)
+                return std::nullopt;
         }
 
         return indices;
