@@ -1367,7 +1367,7 @@ moves_loop:  // When in check, search starts here
             && ttData.depth >= depth - 3 && !is_shuffling(move, ss, pos) && !seekMate)
         {
             Value singularBeta =
-              ttData.value - (947 * depth + 970 * (ss->ttPv && !PvNode) * depth) / 1024;
+              ttData.value - (947 + 970 * (ss->ttPv && !PvNode)) * depth / 1024;
             Depth singularDepth = newDepth / 2;
 
             ss->excludedMove = move;
