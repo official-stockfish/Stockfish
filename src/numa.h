@@ -20,6 +20,7 @@
 #define NUMA_H_INCLUDED
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
@@ -1496,12 +1497,14 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     LazyNumaReplicatedSystemWide(LazyNumaReplicatedSystemWide&& other) noexcept :
         NumaReplicatedBase(std::move(other)),
         instances(std::exchange(other.instances, {})),
+        present(std::exchange(other.present, {})),
         contentId(other.contentId) {}
 
     LazyNumaReplicatedSystemWide& operator=(const LazyNumaReplicatedSystemWide&) = delete;
     LazyNumaReplicatedSystemWide& operator=(LazyNumaReplicatedSystemWide&& other) noexcept {
         NumaReplicatedBase::operator=(*this, std::move(other));
         instances = std::exchange(other.instances, {});
+        present   = std::exchange(other.present, {});
         contentId = other.contentId;
 
         return *this;
@@ -1559,6 +1562,9 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     mutable std::vector<SystemWideSharedConstant<T>> instances;
     mutable std::mutex                               mutex;
 
+    // Tells which instances are complete, for the threads that look without taking the lock
+    mutable std::vector<std::atomic<bool>> present;
+
     // All instances are shared under the same identifier, as they have the same content.
     // Otherwise those on the same system NUMA node would not share their memory.
     usize contentId = 0;
@@ -1583,14 +1589,14 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
     void ensure_present(NumaIndex idx) const {
         assert(idx < instances.size());
 
-        if (instances[idx] != nullptr)
+        if (present[idx].load(std::memory_order_acquire))
             return;
 
         assert(idx != 0);
 
         std::unique_lock<std::mutex> lock(mutex);
         // Check again for races.
-        if (instances[idx] != nullptr)
+        if (present[idx].load(std::memory_order_relaxed))
             return;
 
         const NumaConfig& cfg = get_numa_config();
@@ -1598,6 +1604,8 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
             instances[idx] = SystemWideSharedConstant<T>(contentId, get_discriminator(idx),
                                                          copy_of(*instances[0]));
         });
+
+        present[idx].store(true, std::memory_order_release);
     }
 
     void prepare_replicate_from(LargePagePtr<T>&& source) {
@@ -1632,6 +1640,9 @@ class LazyNumaReplicatedSystemWide: public NumaReplicatedBase {
             assert(cfg.num_numa_nodes() == 1);
             instances.emplace_back(contentId, get_discriminator(0), init);
         }
+
+        present    = std::vector<std::atomic<bool>>(instances.size());
+        present[0] = has_value();
     }
 };
 
