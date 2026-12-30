@@ -481,6 +481,27 @@ class TestInteractive(metaclass=OrderedClassMembers):
         self.stockfish.send_command("stop")
         self.stockfish.starts_with("bestmove")
 
+    # The engine reads no commands while `ucinewgame` or `go` waits for a search, so a
+    # search that only `stop` can end has to be stopped first or it is never left.
+    def test_ucinewgame_and_go_end_endless_search(self):
+        for go in ("go infinite", "go ponder wtime 1000 btime 1000"):
+            for command in ("ucinewgame", "go depth 1"):
+                self.stockfish.send_command("position startpos")
+                self.stockfish.send_command(go)
+                self.stockfish.expect("info depth *")
+                self.stockfish.send_command(command)
+                self.stockfish.send_command("ucinewgame")
+                self.stockfish.send_command("isready")
+                self.stockfish.equals("readyok")
+
+    # A search with a limit of its own still runs to it.
+    def test_ucinewgame_waits_for_limited_search(self):
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go depth 12")
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.expect("info depth 12 *")
+        self.stockfish.starts_with("bestmove")
+
     # `stop` is allowed at any time, including when no search is running. It must be a
     # no-op and must not swallow the next command or leave the engine unresponsive.
     def test_stop_without_search_keeps_engine_responsive(self):

@@ -155,16 +155,23 @@ Engine::perft(const std::string& fen, Depth depth, bool isChess960) {
 }
 
 void Engine::go(Search::LimitsType& limits) {
+    finish_search();
+
     dirty = true;
     assert(limits.perft == 0);
     verify_network();
+
+    // 'mate' alone does not end a search, and neither does the opponent's clock
+    searchIsBounded =
+      !limits.infinite
+      && (limits.depth || limits.nodes || limits.movetime || limits.time[pos.side_to_move()]);
 
     threads.start_thinking(options, pos, limits);
 }
 void Engine::stop() { threads.stop = true; }
 
 void Engine::search_clear() {
-    wait_for_search_finished();
+    finish_search();
 
     // TODO: does not work with multiple instances
     Tablebases::init(options["SyzygyPath"]);  // Free mapped files
@@ -201,6 +208,13 @@ void Engine::set_on_verify_network(std::function<void(std::string_view)>&& f) {
 }
 
 void Engine::wait_for_search_finished() const { threads.main_thread()->wait_for_search_finished(); }
+
+void Engine::finish_search() {
+    if (!searchIsBounded || threads.main_manager()->ponder)
+        stop();
+
+    wait_for_search_finished();
+}
 
 std::optional<PositionSetError> Engine::set_position(const std::string&              fen,
                                                      const std::vector<std::string>& moves) {
