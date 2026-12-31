@@ -1173,6 +1173,14 @@ Value Search::Worker::search(
     if (!allNode && depth >= 6 && !ttData.move)
         depth--;
 
+    for (PieceType pt = PAWN; pt <= KING; ++pt)
+        for (Square s : {SQ_A1, SQ_A5})
+        {
+            prefetch(&sharedHistory.pawn_entry(pos)[make_piece(us, pt)][s]);
+            prefetch(&(*(ss - 1)->continuationHistory)[make_piece(us, pt)][s]);
+            prefetch(&(*(ss - 2)->continuationHistory)[make_piece(us, pt)][s]);
+        }
+
     // Step 12. ProbCut
     // If we have a good enough capture (or queen promotion) and a reduced search
     // returns a value much above beta, we can (almost) safely prune the previous move.
