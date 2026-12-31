@@ -221,7 +221,10 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
         else if (token == "mate")
             is >> limits.mate;
         else if (token == "perft")
+        {
+            limits.perftRequested = true;
             is >> limits.perft;
+        }
         else if (token == "infinite")
             limits.infinite = 1;
         else if (token == "ponder")
@@ -243,8 +246,13 @@ void UCIEngine::go(std::istringstream& is) {
 
     Search::LimitsType limits = parse_limits(is);
 
-    if (limits.perft)
-        perft(limits);
+    if (limits.perftRequested)
+    {
+        if (limits.perft > 0)
+            perft(limits);
+        else
+            print_info_string("Invalid perft depth: " + std::to_string(limits.perft));
+    }
     else
         engine.go(limits);
 }
@@ -280,8 +288,11 @@ void UCIEngine::bench(std::istream& args) {
             {
                 Search::LimitsType limits = parse_limits(is);
 
-                if (limits.perft)
-                    nodesSearched = perft(limits);
+                if (limits.perftRequested)
+                {
+                    if (limits.perft > 0)
+                        nodesSearched = perft(limits);
+                }
                 else
                 {
                     engine.go(limits);

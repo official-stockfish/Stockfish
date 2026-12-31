@@ -156,6 +156,7 @@ struct LimitsType {
         movestogo = depth = mate = perft = infinite = 0;
         nodes                                       = 0;
         ponderMode                                  = false;
+        perftRequested                              = false;
     }
 
     bool use_time_management() const { return time[WHITE] || time[BLACK]; }
@@ -165,6 +166,7 @@ struct LimitsType {
     int                      movestogo, depth, mate, perft, infinite;
     u64                      nodes;
     bool                     ponderMode;
+    bool                     perftRequested;
 };
 
 
