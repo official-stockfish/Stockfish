@@ -278,6 +278,13 @@ class TestInteractive(metaclass=OrderedClassMembers):
         assert nodes and max(nodes) < 10, nodes
         self.stockfish.send_command(f"setoption name Threads value {get_threads()}")
 
+    # A side to move with no time left must still get a bestmove
+    def test_go_wtime_0_btime_1(self):
+        self.stockfish.send_command("ucinewgame")
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go wtime 0 btime 1")
+        self.stockfish.starts_with("bestmove")
+
     def test_ucinewgame_and_startpos_moves(self):
         self.stockfish.send_command("ucinewgame")
         self.stockfish.send_command("position startpos moves e2e4 e7e6")
