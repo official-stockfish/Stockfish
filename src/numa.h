@@ -654,7 +654,7 @@ class NumaConfig {
         NumaIndex n = 0;
         for (auto&& nodeStr : split(s, ":"))
         {
-            auto indices = parse_indices(std::string(nodeStr), true);
+            auto indices = parse_indices(std::string(nodeStr));
             if (!indices.has_value())
                 return std::nullopt;
 
@@ -1022,13 +1022,14 @@ class NumaConfig {
         return true;
     }
 
+    // A list from sysfs that does not parse is read as empty.
     static std::vector<usize> indices_from_shortened_string(const std::string& s) {
-        return *parse_indices(s, false);
+        return parse_indices(s).value_or(std::vector<usize>{});
     }
 
-    // Entries that are neither an index nor a range "first-last" are skipped, or with
-    // strict make the whole list invalid. Empty entries are always skipped.
-    static std::optional<std::vector<usize>> parse_indices(const std::string& s, bool strict) {
+    // An entry that is neither an index nor a range "first-last" makes the whole list
+    // invalid. Empty entries are skipped.
+    static std::optional<std::vector<usize>> parse_indices(const std::string& s) {
         std::vector<usize> indices;
 
         if (s.empty())
@@ -1065,7 +1066,7 @@ class NumaConfig {
                 }
             }
 
-            if (strict && !valid)
+            if (!valid)
                 return std::nullopt;
         }
 
