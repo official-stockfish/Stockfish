@@ -542,8 +542,8 @@ WinRateParams win_rate_params(const Position& pos) {
     double m = std::clamp(material, 17, 78) / 58.0;
 
     // Return a = p_a(material) and b = p_b(material), see github.com/official-stockfish/WDL_model
-    constexpr double as[] = {-142.72052667, 372.35176398, -340.71073572, 415.23490212};
-    constexpr double bs[] = {5.93832785, 15.61267078, -30.57816876, 69.63866711};
+    constexpr double as[] = {-85.96829413, 237.32268191, -207.41320246, 333.29807553};
+    constexpr double bs[] = {0.43678099, 26.81627726, -41.00334539, 62.52021364};
 
     double a = ((as[0] * m + as[1]) * m + as[2]) * m + as[3];
     double b = ((bs[0] * m + bs[1]) * m + bs[2]) * m + bs[3];
