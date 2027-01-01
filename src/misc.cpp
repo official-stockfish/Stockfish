@@ -68,14 +68,23 @@ struct Tie: public std::streambuf {  // MSVC requires split streambuf for cin an
         buf(b),
         logBuf(l) {}
 
-    int sync() override { return logBuf->pubsync(), buf->pubsync(); }
+    int sync() override {
+        std::lock_guard lg(mutex);
+        return logBuf->pubsync(), buf->pubsync();
+    }
     int overflow(int c) override { return log(buf->sputc(char(c)), "<< "); }
     int underflow() override { return buf->sgetc(); }
     int uflow() override { return log(buf->sbumpc(), ">> "); }
 
     std::streambuf *buf, *logBuf;
 
+    // The UCI thread reads commands while a search thread writes output, and
+    // both go to the same log file.
+    static inline std::mutex mutex;
+
     int log(int c, const char* prefix) {
+
+        std::lock_guard lg(mutex);
 
         static int last = '\n';  // Single log file
 
