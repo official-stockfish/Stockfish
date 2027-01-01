@@ -1286,6 +1286,22 @@ class TestInvalidOptions(metaclass=OrderedClassMembers):
     def test_numa_malformed_range(self):
         self._expect_critical_numa("0-")
 
+    # One bad entry makes the whole value invalid, even when other entries are good
+    def test_numa_garbage_after_valid_cpu(self):
+        self._expect_critical_numa("0,zzz")
+
+    def test_numa_garbage_node_after_valid_node(self):
+        self._expect_critical_numa("0:zzz")
+
+    def test_numa_garbage_after_number(self):
+        self._expect_critical_numa("0 zzz")
+
+    def test_numa_reversed_range(self):
+        self._expect_critical_numa("0,3-1")
+
+    def test_numa_range_with_three_parts(self):
+        self._expect_critical_numa("0,1-2-3")
+
     def test_numa_overflow(self):
         self._expect_critical_numa("99999999999999999999999")
 
