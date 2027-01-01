@@ -87,6 +87,38 @@ struct MoveSorter {
 
     #ifdef USE_AVX512ICL
 
+//              Original scored ExtMove array
+//                            |
+//         +------------------+------------------+
+//         |                                     |
+//   Save original                  Compare score against limit
+//    ExtMoves in                                |
+//     records[]                          Selection mask
+//         |                                     |
+//         |                    +----------------+----------------+
+//         |                    |                                 |
+//         |   Expand indices into selected slots      In a copy of each ExtMove,
+//         |                    |                    replace move bits with 64 - i
+//         |                    |                                 |
+//         |     Repeat source = source[source]       Compress keys using the mask
+//         |                six times                             |
+//         |                    |                      Bitonic sort and merge
+//         |                    |                                 |
+//         |                    |                      Recover original indices
+//         |                    |                         with (-key) & 63
+//         |                    |                                 |
+//         |         Unsorted suffix indices            Sorted prefix indices
+//         |                    |                                 |
+//         |                    +----------------+----------------+
+//         |                                     |
+//         |                             Final permutation
+//         |                                     |
+//         +------------------+------------------+
+//                            |
+//              Permute the original ExtMoves
+//                            |
+//                    Store back to dst
+
 template<int Length, int Step = Length / 2>
 sf_always_inline __m512i merge_quiet_keys(__m512i x) {
     constexpr auto Shuffle = Step == 1 || Step == 4 ? _MM_PERM_CDAB : _MM_PERM_BADC;
@@ -124,7 +156,7 @@ void route_quiets(ExtMove* dst, int n, int limit) {
 
     for (int i = 0; i < n; i += 16)
     {
-        // Each record has the signed score above the unsigned move bits.
+        // Each record has the signed score above the move bits.
         // Comparing against a cutoff with zero move bits includes all ties.
         const __m512i   index  = _mm512_add_epi32(lanes, _mm512_set1_epi32(i));
         const __mmask16 active = _mm512_cmplt_epi32_mask(index, _mm512_set1_epi32(n));
@@ -134,7 +166,8 @@ void route_quiets(ExtMove* dst, int n, int limit) {
         selected |= u64(keep) << i;
 
         // Preserve the score and replace the move bits with 64 - original index.
-        // Earlier ties sort first, and the low six bits of -key recover the index.
+        // Thus when comparing ties in the score are broken by the original position,
+        // and the low six bits of -key recover the index.
         const __m512i tie = _mm512_sub_epi32(_mm512_set1_epi32(64), index);
         const __m512i key = _mm512_mask_blend_epi16(0x55555555, packed, tie);
         _mm512_storeu_si512(keys + count, _mm512_maskz_compress_epi32(keep, key));
