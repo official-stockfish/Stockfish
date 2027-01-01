@@ -419,34 +419,40 @@ MovePicker::MovePicker(const Position&              p,
                        const CapturePieceToHistory* cph,
                        const PieceToHistory**       ch,
                        const SharedHistories*       sh,
-                       int                          pl) :
+                       int                          pl,
+                       Move                         excluded) :
     pos(p),
     mainHistory(mh),
     lowPlyHistory(lph),
     captureHistory(cph),
     continuationHistory(ch),
     sharedHistory(sh),
-    ttMove(ttm),
     depth(d),
     ply(pl) {
 
     first_stage = pos.checkers() ? EVASION : depth > 0 ? GOOD_CAPTURE : QSEARCH;
 
-    stage = ttm && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
+    // We will remove this move this move from the movegen output.
+    // We assume that if there is an excluded move it is equal to the tt move, which is
+    // virtually always true. When the assumption fails, our output is still correct, but
+    // we might not emit the tt move first.
+    ttOrExcludedMove = excluded ? excluded : ttm;
+
+    stage = ttm && !excluded && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
 }
 
 // MovePicker constructor for ProbCut: we generate captures with Static Exchange
 // Evaluation (SEE) greater than or equal to the given threshold.
-MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceToHistory* cph) :
+MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceToHistory* cph, Move excluded) :
     pos(p),
     captureHistory(cph),
-    ttMove(ttm),
     threshold(th) {
 
     assert(!pos.checkers());
 
     first_stage = PROBCUT;
-    stage       = ttm && pos.capture_stage(ttm) && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
+    ttOrExcludedMove = excluded ? excluded : ttm;
+    stage = ttm && !excluded && pos.capture_stage(ttm) && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
 }
 
 // Assigns a numerical value to each move in a list, used for sorting.
@@ -488,6 +494,9 @@ ExtMove* MovePicker::generate_and_score() {
     ExtMove* it = cur;
     for (const Move move : ml)
     {
+        if (move == ttOrExcludedMove)
+            continue;
+
         ExtMove& m = *it++;
         m          = move;
 
@@ -536,18 +545,6 @@ ExtMove* MovePicker::generate_and_score() {
     return it;
 }
 
-// Returns the next move satisfying a predicate function.
-// This never returns the TT move, as it was emitted before.
-template<typename Pred>
-Move MovePicker::select(Pred filter) {
-
-    for (; cur < endCur; ++cur)
-        if (*cur != ttMove && filter())
-            return *cur++;
-
-    return Move::none();
-}
-
 // This is the most important method of the MovePicker class. We emit one
 // new legal move on every call until there are no more moves left,
 // picking the move with the highest score from a list of generated moves.
@@ -560,7 +557,7 @@ dispatch:
 
     case TT :
         stage = INIT_FIRST_STAGE;
-        return ttMove;
+        return ttOrExcludedMove;
 
     case INIT_FIRST_STAGE :
         cur = endBadMoves = moves;
@@ -576,13 +573,11 @@ dispatch:
         goto dispatch;
 
     case GOOD_CAPTURE :
-        if (Move move = select([&]() {
-                if (pos.see_ge(*cur, -cur->value / 18))
-                    return true;
+        for (; cur < endCur; ++cur)
+            if (pos.see_ge(*cur, -cur->value / 18))
+                return *cur++;
+            else
                 *endBadMoves++ = *cur;
-                return false;
-            }))
-            return move;
 
         endBadCaptures = endBadMoves;
 
@@ -598,13 +593,11 @@ dispatch:
             [[fallthrough]];
 
         case GOOD_QUIET :
-            if (Move move = select([&]() {
-                    if (cur->value > goodQuietThreshold)
-                        return true;
+            for (; cur < endCur; ++cur)
+                if (cur->value > goodQuietThreshold)
+                    return *cur++;
+                else
                     *endBadMoves++ = *cur;
-                    return false;
-                }))
-                return move;
         }
 
         // Prepare the pointers to loop over the bad captures
@@ -617,10 +610,14 @@ dispatch:
     case BAD_MOVES :
     case QSEARCH :
     case EVASION :
-        return select([]() { return true; });
+        return cur < endCur ? *cur++ : Move::none();
 
     case PROBCUT :
-        return select([&]() { return pos.see_ge(*cur, threshold); });
+        for (; cur < endCur; ++cur)
+            if (pos.see_ge(*cur, threshold))
+                return *cur++;
+
+        return Move::none();
 
     default :
         assert(false);
