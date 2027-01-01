@@ -109,11 +109,13 @@ MIN_CI_PAIRS = 10  # run pairs needed before the CI target can stop the benchmar
 
 
 def ci_half_width(speedups):
-    """Half width of the 95% CI of the mean speedup, in percent, or
-    None if it cannot be computed yet"""
+    """Half width of the 95% CI of the mean speedup, in percent, or None if it
+    cannot be computed yet. `speedup` should contain the log of the ratios."""
     if len(speedups) < 2:
         return None
-    return Quantile(0.975) * mean_sem(speedups)[1] * 100
+    mean, sem = mean_sem(speedups)
+    # multiplying with exp(mean) for linear error propagation.
+    return Quantile(0.975) * sem * math.exp(mean) * 100
 
 
 # --------------------------------------------------------------- topology
@@ -747,22 +749,22 @@ def main():
             test.append(t[0])
             base_nodes.append(b[1])
             test_nodes.append(t[1])
-            sp = t[0] / b[0]
+            sp = math.log(t[0] / b[0])
             speedup.append(sp)
             if i % 2 == 0:
                 # this run and the previous one had swapped cpu sets (or
                 # swapped measurement order): pair them so systematic
                 # differences between the sets cancel
                 pair_diff.append(((test[-2] - base[-2]) + (test[-1] - base[-1])) / 2)
-                pair_speedup.append((speedup[-2] * speedup[-1]) ** 0.5)
+                pair_speedup.append((speedup[-2] + speedup[-1]) / 2)
             half = ci_half_width(pair_speedup)
             est_str = "-"
             if half is not None:
-                est_pct = (statistics.mean(pair_speedup) - 1.0) * 100
+                est_pct = 100 * math.expm1(statistics.mean(pair_speedup))
                 est_str = f"{est_pct:+.2f}% +/- {half:.2f}%"
                 running_estimates.append((est_pct, half))
             print(
-                f"{i:>3} {b[0]:>12n} {t[0]:>12n} {t[0] - b[0]:>+12n} {(sp - 1.0) * 100:>+8.2f}% {est_str:>18}"
+                f"{i:>3} {b[0]:>12n} {t[0]:>12n} {t[0] - b[0]:>+12n} {100 * math.expm1(sp):>+8.2f}% {est_str:>18}"
             )
             # stopping criteria, whichever comes first
             if (
@@ -818,7 +820,9 @@ def main():
 
     def p_faster(threshold):
         """P(true speedup >= threshold percent)"""
-        limit = 1.0 + threshold / 100
+        if threshold <= -100:
+            return 1.0
+        limit = math.log1p(threshold / 100)
         if math.isinf(speedup_sem) or math.isnan(speedup_sem):
             return float("nan")
         if speedup_sem == 0:
@@ -827,7 +831,9 @@ def main():
             )
         return CDF((speedup_mean - limit) / speedup_sem)
 
-    speedup_pct = (speedup_mean - 1.0) * 100
+    speedup_pct = 100 * math.expm1(speedup_mean)
+    low = 100 * math.expm1(speedup_mean - ci * speedup_sem)
+    high = 100 * math.expm1(speedup_mean + ci * speedup_sem)
     # window of speedup thresholds around the measured speedup
     center = round(speedup_pct / 0.25) * 0.25
     thresholds = sorted({0.0} | {center + 0.25 * k for k in range(-2, 3)})
@@ -847,7 +853,7 @@ def main():
         ),
         (
             "speedup (test/base)",
-            f"{speedup_pct:>+7.2f}%   [95% CI: {speedup_pct - ci * speedup_sem * 100:>+7.2f}% .. {speedup_pct + ci * speedup_sem * 100:>+7.2f}%]",
+            f"{speedup_pct:>+7.2f}%   [95% CI: {low:>+7.2f}% .. {high:>+7.2f}%]",
         ),
     ]
     if len(running_estimates) >= 2:
