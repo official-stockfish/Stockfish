@@ -172,24 +172,12 @@ inline __m128i vec_convert_8_16(u64 x) {
 
 #elif USE_NEON
 using vec_i8x8_t __attribute__((may_alias))  = int8x8_t;
-using vec_i16x8_t __attribute__((may_alias)) = int16x8_t;
-using vec_i8x16_t __attribute__((may_alias)) = int8x16_t;
-using vec_u16x8_t __attribute__((may_alias)) = uint16x8_t;
 using vec_i32x4_t __attribute__((may_alias)) = int32x4_t;
 
 using vec_t __attribute__((may_alias))    = int16x8_t;
 using vec_i8_t __attribute__((may_alias)) = int8x16_t;
-    #define vec_load(a) (*(a))
-    #define vec_store(a, b) *(a) = (b)
-    #define vec_add_16(a, b) vaddq_s16(a, b)
-    #define vec_sub_16(a, b) vsubq_s16(a, b)
-    #define vec_mulhi_16(a, b) vqdmulhq_s16(a, b)
     #define vec_zero() vec_t{0}
     #define vec_set_16(a) vdupq_n_s16(a)
-    #define vec_max_16(a, b) vmaxq_s16(a, b)
-    #define vec_min_16(a, b) vminq_s16(a, b)
-    #define vec_slli_16(a, b) vshlq_s16(a, vec_set_16(b))
-    #define vec_packus_16(a, b) reinterpret_cast<vec_t>(vcombine_u8(vqmovun_s16(a), vqmovun_s16(b)))
 
     #define NumRegistersSIMD 16
     #define MaxChunkSize 16
@@ -390,15 +378,6 @@ static_assert(MaxChunkSize == sizeof(vec_t), "MaxChunkSize must equal one vector
 
 #endif
 
-#if defined(USE_NEON_DOTPROD)
-
-[[maybe_unused]] static void
-dotprod_m128_add_dpbusd_epi32(int32x4_t& acc, int8x16_t a, int8x16_t b) {
-
-    acc = vdotq_s32(acc, a, b);
-}
-#endif
-
 #if defined(USE_NEON)
 
 [[maybe_unused]] static int neon_m128_reduce_add_epi32(int32x4_t s) {
@@ -417,11 +396,14 @@ dotprod_m128_add_dpbusd_epi32(int32x4_t& acc, int8x16_t a, int8x16_t b) {
 
 #if USE_NEON >= 8
 [[maybe_unused]] static void neon_m128_add_dpbusd_epi32(int32x4_t& acc, int8x16_t a, int8x16_t b) {
-
+    #if defined(USE_NEON_DOTPROD)
+    acc = vdotq_s32(acc, a, b);
+    #else
     int16x8_t product0 = vmull_s8(vget_low_s8(a), vget_low_s8(b));
     int16x8_t product1 = vmull_high_s8(a, b);
     int16x8_t sum      = vpaddq_s16(product0, product1);
     acc                = vpadalq_s16(acc, sum);
+    #endif
 }
 #endif
 

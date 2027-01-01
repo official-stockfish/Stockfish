@@ -264,8 +264,7 @@ class AffineTransform {
             using vec_t = int32x4_t;
         #define vec_set_32 vdupq_n_s32
         #define vec_add_dpbusd_32(acc, a, b) \
-            SIMD::dotprod_m128_add_dpbusd_epi32(acc, vreinterpretq_s8_s32(a), \
-                                                vreinterpretq_s8_s32(b))
+            SIMD::neon_m128_add_dpbusd_epi32(acc, vreinterpretq_s8_s32(a), vreinterpretq_s8_s32(b))
     #elif defined(USE_LASX)
             using vec_t = __m256i;
         #define vec_set_32 __lasx_xvreplgr2vr_w
@@ -364,8 +363,7 @@ class AffineTransform {
             using vec_t = int32x4_t;
         #define vec_setzero() vdupq_n_s32(0)
         #define vec_add_dpbusd_32(acc, a, b) \
-            SIMD::dotprod_m128_add_dpbusd_epi32(acc, vreinterpretq_s8_s32(a), \
-                                                vreinterpretq_s8_s32(b))
+            SIMD::neon_m128_add_dpbusd_epi32(acc, vreinterpretq_s8_s32(a), vreinterpretq_s8_s32(b))
         #define vec_hadd SIMD::neon_m128_hadd
     #elif defined(USE_LASX)
             using vec_t = __m256i;
