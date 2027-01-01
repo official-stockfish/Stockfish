@@ -36,6 +36,35 @@ jobs:
         working-directory: fastchess
         run: make -j
 
+      - name: Checkout SF19 repo
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          repository: official-stockfish/Stockfish
+          path: sf19
+          ref: edb0d9db6731067ec50ce619ff372b463bc4dd5d # sf_19
+          persist-credentials: false
+
+      - name: build SF19
+        working-directory: sf19/src
+        run: make -j build
+
+      - name: Restore syzygy
+        id: cache-syzygy
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+           path: |
+              matetrack/3-4-5-wdl/
+              matetrack/3-4-5-dtz/
+           key: key-syzygy
+
+      - name: download syzygy 3-4-5 if needed
+        if: steps.cache-syzygy.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p matetrack
+          cd matetrack
+          wget --no-verbose -r -nH --cut-dirs=2 --no-parent --reject="index.html*" -e robots=off https://tablebase.lichess.ovh/tables/standard/3-4-5-wdl/
+          wget --no-verbose -r -nH --cut-dirs=2 --no-parent --reject="index.html*" -e robots=off https://tablebase.lichess.ovh/tables/standard/3-4-5-dtz/
+
       - name: Run games
         working-directory: fastchess
         run: |
@@ -46,3 +75,35 @@ jobs:
           cat fast.log
           ! grep "Assertion" fast.log > /dev/null
           ! grep "disconnect" fast.out > /dev/null
+
+      - name: Run games from 5-men TB positions against SF19
+        working-directory: fastchess
+        run: |
+          ./fastchess -rounds 114 -games 2 -repeat -concurrency 4 -openings file=/home/runner/work/Stockfish/Stockfish/Stockfish/tests/books/long5men.epd format=epd order=sequential\
+               -engine name=sf cmd=/home/runner/work/Stockfish/Stockfish/Stockfish/src/stockfish\
+               -engine name=sf19 cmd=/home/runner/work/Stockfish/Stockfish/sf19/src/stockfish\
+               -ratinginterval 1 -report penta=true -each proto=uci tc=1+0.01 option.SyzygyPath=/home/runner/work/Stockfish/Stockfish/matetrack/3-4-5-wdl/:/home/runner/work/Stockfish/Stockfish/matetrack/3-4-5-dtz/ -log file=fast5men.log | tee fast5men.out
+          ! grep "Assertion" fast5men.log > /dev/null
+          ! grep "disconnect" fast5men.out > /dev/null
+          read -r ll ld wl wd ww <<< "$(grep Ptnml fast5men.out | grep -o '\[[0-9, ]*\]' | tail -1 | tr -d '[],')"
+          echo "Ptnml(0-2): LL=$ll LD=$ld WL/DD=$wl WD=$wd WW=$ww"
+          if [ "$ll" -ne 0 ] || [ "$ld" -ne 0 ] || [ "$wd" -ne 0 ] || [ "$ww" -ne 0 ] || [ "$wl" -ne 114 ]; then
+            echo "Expected all 114 game pairs to end WL or DD, see fast5men.out" >&2
+            exit 1
+          fi
+
+      - name: Run games from 5-men TB positions against SF19 with 4 threads
+        working-directory: fastchess
+        run: |
+          ./fastchess -rounds 114 -games 2 -repeat -concurrency 1 -openings file=/home/runner/work/Stockfish/Stockfish/Stockfish/tests/books/long5men.epd format=epd order=sequential\
+               -engine name=sf cmd=/home/runner/work/Stockfish/Stockfish/Stockfish/src/stockfish\
+               -engine name=sf19 cmd=/home/runner/work/Stockfish/Stockfish/sf19/src/stockfish\
+               -ratinginterval 1 -report penta=true -each proto=uci tc=1+0.01 option.Threads=4 option.SyzygyPath=/home/runner/work/Stockfish/Stockfish/matetrack/3-4-5-wdl/:/home/runner/work/Stockfish/Stockfish/matetrack/3-4-5-dtz/ -log file=fast5men4.log | tee fast5men4.out
+          ! grep "Assertion" fast5men4.log > /dev/null
+          ! grep "disconnect" fast5men4.out > /dev/null
+          read -r ll ld wl wd ww <<< "$(grep Ptnml fast5men4.out | grep -o '\[[0-9, ]*\]' | tail -1 | tr -d '[],')"
+          echo "Ptnml(0-2): LL=$ll LD=$ld WL/DD=$wl WD=$wd WW=$ww"
+          if [ "$ll" -ne 0 ] || [ "$ld" -ne 0 ] || [ "$wd" -ne 0 ] || [ "$ww" -ne 0 ] || [ "$wl" -ne 114 ]; then
+            echo "Expected all 114 game pairs to end WL or DD, see fast5men4.out" >&2
+            exit 1
+          fi
