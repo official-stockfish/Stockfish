@@ -509,6 +509,29 @@ class TestInteractive(metaclass=OrderedClassMembers):
         self.stockfish.send_command("isready")
         self.stockfish.equals("readyok")
 
+    # With a Debug Log File, the search thread writes its output to the log while the
+    # UCI thread writes the commands it reads there, so both must share a lock.
+    def test_debug_log_file_during_search(self):
+        log = os.path.join(PATH, "debug_log_tmp.txt")
+        self.stockfish.send_command(f"setoption name Debug Log File value {log}")
+        self.stockfish.send_command("position startpos")
+        self.stockfish.send_command("go infinite")
+        self.stockfish.expect("info depth *")
+        self.stockfish.send_command("isready")
+        self.stockfish.equals("readyok")
+        self.stockfish.send_command("stop")
+        self.stockfish.starts_with("bestmove")
+        self.stockfish.send_command("setoption name Debug Log File value <empty>")
+        self.stockfish.send_command("isready")
+        self.stockfish.equals("readyok")
+
+        with open(log) as f:
+            lines = f.read().splitlines()
+        os.remove(log)
+
+        assert ">> go infinite" in lines
+        assert any(line.startswith("<< bestmove") for line in lines)
+
     # A checkmated side to move has no legal moves: the engine reports mate 0 at depth 0
     # and answers the (already finished) search with `bestmove (none)`.
     def test_bestmove_none_on_checkmate(self):
