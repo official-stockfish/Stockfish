@@ -432,8 +432,13 @@ MovePicker::MovePicker(const Position&              p,
 
     first_stage = pos.checkers() ? EVASION : depth > 0 ? GOOD_CAPTURE : QSEARCH;
 
-    stage = ttm && !excluded && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
+    // We will remove this move this move from the movegen output.
+    // We assume that if there is an excluded move it is equal to the tt move, which is
+    // virtually always true. When the assumption fails, our output is still correct, but
+    // we might not emit the tt move first.
     ttOrExcludedMove = excluded ? excluded : ttm;
+
+    stage = ttm && !excluded && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
 }
 
 // MovePicker constructor for ProbCut: we generate captures with Static Exchange
@@ -446,8 +451,8 @@ MovePicker::MovePicker(const Position& p, Move ttm, int th, const CapturePieceTo
     assert(!pos.checkers());
 
     first_stage = PROBCUT;
-    stage = ttm && !excluded && pos.capture_stage(ttm) && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
     ttOrExcludedMove = excluded ? excluded : ttm;
+    stage = ttm && !excluded && pos.capture_stage(ttm) && pos.legal(ttm) ? TT : INIT_FIRST_STAGE;
 }
 
 // Assigns a numerical value to each move in a list, used for sorting.
