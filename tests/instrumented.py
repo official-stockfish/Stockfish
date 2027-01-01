@@ -672,7 +672,24 @@ class TestInteractive(metaclass=OrderedClassMembers):
         )
 
     def test_clear_hash(self):
+        def search_nodes():
+            self.stockfish.send_command("position startpos")
+            self.stockfish.send_command("go depth 8")
+            nodes = 0
+            for line in self.stockfish.readline():
+                if line.startswith("bestmove"):
+                    return nodes
+                if match := re.search(r" nodes (\d+)", line):
+                    nodes = int(match.group(1))
+
+        # A single-threaded search should be reproducible after Clear Hash.
+        self.stockfish.send_command("setoption name Threads value 1")
+        self.stockfish.send_command("ucinewgame")
+        before = search_nodes()
         self.stockfish.send_command("setoption name Clear Hash")
+        after = search_nodes()
+        self.stockfish.send_command(f"setoption name Threads value {get_threads()}")
+        assert before == after > 0, (before, after)
 
     def test_fen_position_mate_1(self):
         self.stockfish.send_command("ucinewgame")
