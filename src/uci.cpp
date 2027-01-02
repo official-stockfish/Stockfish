@@ -202,10 +202,13 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
             break;
         }
 
-        else if (token == "wtime")
-            is >> limits.time[WHITE];
-        else if (token == "btime")
-            is >> limits.time[BLACK];
+        else if (token == "wtime" || token == "btime")
+        {
+            TimePoint& t = limits.time[token == "wtime" ? WHITE : BLACK];
+            is >> t;
+            // A clock sent as zero or less must still end the search; 0 is left for "not sent"
+            t = std::max(t, TimePoint(1));
+        }
         else if (token == "winc")
             is >> limits.inc[WHITE];
         else if (token == "binc")
@@ -231,10 +234,9 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
             terminate_on_critical_error("Invalid argument for '" + token + "'");
     }
 
-    // Sanitize negative time values, zero for stm means no TM
-    for (auto* t : {&limits.time[WHITE], &limits.time[BLACK], &limits.movetime})
-        if (*t < 0)
-            *t = 1;
+    // Sanitize negative movetime
+    if (limits.movetime < 0)
+        limits.movetime = 1;
 
     return limits;
 }
