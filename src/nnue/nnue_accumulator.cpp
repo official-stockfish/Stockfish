@@ -83,6 +83,10 @@ Dirties& AccumulatorStack::push(const Position& pos) noexcept {
     st.blockBefore = PSQFeatureSet::block_state(pos);
     new (&st.dirtyThreats) DirtyThreats;
     new (&st.dirtyPawnPairs) DirtyPawnPairs;
+#ifndef USE_AVX512ICL
+    st.dirtyTrio = {{pos.pieces(PAWN), pos.pieces(KNIGHT), pos.pieces(BISHOP), pos.pieces(ROOK)},
+                    pos.pieces(WHITE)};
+#endif
     size++;
     return st;
 }
@@ -407,7 +411,8 @@ sf_always_inline Tile apply_feature_single([[maybe_unused]] IndexType j, Tile ac
 constexpr int MaxRows = RowLists::MaxRows;
 
 static_assert(MaxRows
-              == PSQFeatureSet::MaxActiveDimensions + ThreatFeatureSet::MaxActiveDimensions);
+              == PSQFeatureSet::MaxActiveDimensions + ThreatFeatureSet::MaxActiveDimensions
+                   + TrioFeatureSet::MaxActiveDimensions);
 static_assert(RowLists::RowSize == Dimensions);
 
 #if defined(USE_PAIRED_WIDENING_ADD)
@@ -554,6 +559,7 @@ void update_accumulator_incremental(Color                     perspective,
                                         !Forward);
     PairFeatureSet::list_changed_rows(perspective, ksq, dirties.dirtyPawnPairs, thrWeights, lists,
                                       !Forward);
+    TrioFeatureSet::list_changed_rows(perspective, ksq, dirties, thrWeights, lists, !Forward);
 
     update_accumulator(computed.accumulation[perspective].data(),
                        target_state.accumulation[perspective].data(), lists);
@@ -587,6 +593,7 @@ void update_accumulator_incremental_both(const FeatureTransformer& featureTransf
                                         lists, false);
     PairFeatureSet::list_changed_rows(first, ksq[first], target_state.dirtyPawnPairs, thrWeights,
                                       lists, false);
+    TrioFeatureSet::list_changed_rows(first, ksq[first], target_state, thrWeights, lists, false);
 
     const auto removed = lists.removed, added = lists.added;
     const auto update = [&](Color c) {
@@ -802,6 +809,7 @@ void update_accumulator_refresh_cache(Color                     perspective,
     RowLists lists;
     ThreatFeatureSet::list_active_rows(perspective, pos, thrWeights, lists);
     PairFeatureSet::list_active_rows(perspective, pos, thrWeights, lists);
+    TrioFeatureSet::list_active_rows(perspective, pos, thrWeights, lists);
     update_accumulator(entry.accumulation.data(), accumulator.accumulation[perspective].data(),
                        lists);
 
@@ -875,6 +883,7 @@ bool AccumulatorStack::try_hybrid_update(Color                     perspective,
                                         false);
     PairFeatureSet::list_changed_rows(perspective, ksq, target.dirtyPawnPairs, thrWeights, lists,
                                       false);
+    TrioFeatureSet::list_changed_rows(perspective, ksq, target, thrWeights, lists, false);
     update_accumulator(accumulators[idx - 1].accumulation[perspective].data(), toAcc.data(), lists);
 
     // But it has a whole bunch of psq weights for the wrong king bucket or block, which we need to
