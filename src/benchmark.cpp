@@ -415,7 +415,7 @@ std::vector<std::string> setup_bench(const std::string& currentFen, std::istream
     else
     {
         std::string   fen;
-        std::ifstream file(fenFile);
+        std::ifstream file(path_from_utf8(fenFile));
 
         if (!file.is_open())
         {
@@ -424,7 +424,7 @@ std::vector<std::string> setup_bench(const std::string& currentFen, std::istream
         }
 
         while (getline(file, fen))
-            if (!fen.empty())
+            if (!is_whitespace(fen))
                 fens.push_back(fen);
     }
 
