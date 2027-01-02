@@ -84,9 +84,11 @@ class FeatureTransformer {
     static constexpr IndexType PairInputDimensions   = PairFeatureSet::Dimensions;
     static constexpr IndexType PsqDimensions         = PSQFeatureSet::Dimensions;
     static constexpr IndexType ThreatAndPpDimensions = ThreatInputDimensions + PairInputDimensions;
-    static constexpr IndexType InputDimensions       = PsqDimensions + ThreatAndPpDimensions;
-    static constexpr IndexType OutputDimensions      = HalfDimensions;
-    static constexpr IndexType ThreatAndPpRows = ThreatInputDimensions + PairFeatureSet::RowCount;
+    static constexpr IndexType InputDimensions =
+      PsqDimensions + ThreatAndPpDimensions + TrioFeatureSet::Dimensions;
+    static constexpr IndexType OutputDimensions = HalfDimensions;
+    static constexpr IndexType ThreatAndPpRows =
+      ThreatInputDimensions + PairFeatureSet::RowCount + TrioFeatureSet::RowCount;
 
     using BiasesArray            = std::array<BiasType, HalfDimensions>;
     using WeightArray            = std::array<WeightType, HalfDimensions * PsqDimensions>;
@@ -128,8 +130,9 @@ class FeatureTransformer {
 
     // Hash value embedded in the evaluation file
     static constexpr u32 get_hash_value() {
-        return combine_hash(
-                 {ThreatFeatureSet::HashValue, PairFeatureSet::HashValue, PSQFeatureSet::HashValue})
+        return combine_hash({ThreatFeatureSet::HashValue, PairFeatureSet::HashValue,
+                             TrioFeatureSet::MobCoverHashValue, TrioFeatureSet::BlockadeHashValue,
+                             TrioFeatureSet::TriangleHashValue, PSQFeatureSet::HashValue})
              ^ (OutputDimensions * 2);
     }
 
@@ -180,6 +183,8 @@ class FeatureTransformer {
         read_rows<ThreatFeatureSet>(stream, threatAndPpWeights.data());
         read_rows<PairFeatureSet>(stream, threatAndPpWeights.data()
                                             + usize(ThreatInputDimensions) * HalfDimensions);
+        read_rows<TrioFeatureSet>(stream, threatAndPpWeights.data()
+                                            + usize(TrioFeatureSet::IndexBase) * HalfDimensions);
 
         read_little_endian(stream, weights.data(), weights.size());
 
@@ -204,7 +209,8 @@ class FeatureTransformer {
         hash_combine(h, get_raw_data_hash(someWeights));
 
         for (const auto& features :
-             {ThreatFeatureSet::features_of_rows(), PairFeatureSet::features_of_rows()})
+             {ThreatFeatureSet::features_of_rows(), PairFeatureSet::features_of_rows(),
+              TrioFeatureSet::features_of_rows()})
             hash_combine(h, hash_bytes(reinterpret_cast<const char*>(features.data()),
                                        features.size() * sizeof(features[0])));
 

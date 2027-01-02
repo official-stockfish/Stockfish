@@ -140,11 +140,11 @@ inline void read_little_endian(std::istream& stream, IntType* out, usize count) 
 // The rows of weights that an update of an accumulator subtracts and adds. Both lists begin in the
 // middle and grow outwards, so that in the end they lie side by side, whatever their sizes are.
 struct RowLists {
-    // Of each kind: 32 pieces, and 256 threats and pawn pairs. With the material that
-    // Position::set() allows, a refresh has at most 232 of the latter:
+    // Of each kind: 32 pieces, 256 threats and pawn pairs, and 96 trio rows. With the material
+    // that Position::set() allows, a refresh has at most 232 threats and pawn pairs:
     // 80 + 8 * (16 - P) + 2 * P + P * (P - 1) / 2, for P <= 16 pawns.
     // An update has at most 96 threats and 120 pairs.
-    static constexpr int   MaxRows = 32 + 256;
+    static constexpr int   MaxRows = 32 + 256 + 96;
     static constexpr usize RowSize = 1024;
 
     const i8** removed = rows + MaxRows;  // the row listed last

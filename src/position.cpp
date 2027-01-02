@@ -42,6 +42,7 @@
 
 #ifdef USE_AVX512ICL
     #include "geometry.h"
+    #include "nnue/features/trio.h"
 #endif
 
 using std::string;
@@ -941,6 +942,9 @@ void Position::do_move(Move m, bool givesCheck, Dirties& dirties, const SharedHi
 
                 // Update board and piece lists in ep case, normal captures are updated later
                 remove_piece(capsq, &dts);
+#ifdef USE_AVX512ICL
+                dts.trio[2] = dts.trio[0];
+#endif
             }
 
             st->pawnKey ^= Zobrist::psq[captured][capsq];
@@ -1266,6 +1270,9 @@ void Position::update_piece_threats(Piece               pc,
     const auto pbit    = convert_pieces_to_pbit(squares, pieces);
     const u64  closest = find_closest(pbit);
 
+    dts->trio[PutPiece] =
+      Eval::NNUE::Features::Trio::partners(_mm512_loadu_si512(board.data()), pc, s);
+
     if (type_of(pc) != KING)
     {
         const u64 outgoing = outgoing_threats(pc, pbit, closest);
@@ -1322,6 +1329,10 @@ void update_piece_threats_on_move(
     const u64  src_discoveries = ray_fill(src_victims) & ray_fill(src_sliders);
     const u64  dst_discoveries = ray_fill(dst_victims) & ray_fill(dst_sliders);
 
+    const u32 trio = Eval::NNUE::Features::Trio::partners(src_board, pc, from, to);
+    dts->trio[0]   = u16(trio);
+    dts->trio[1]   = u16(trio >> 16);
+
     if (type_of(pc) != KING)
     {
         const u64 src_outgoing = outgoing_threats(pc, src_pbit, src_closest);
@@ -1355,6 +1366,9 @@ void update_piece_threats_on_mutate(
     const auto pieces  = permute_board(squares, src_board);
     const auto pbit    = convert_pieces_to_pbit(squares, pieces);
     const u64  closest = find_closest(pbit);
+
+    dts->trio[1] = Eval::NNUE::Features::Trio::partners(mb, pc, s);
+    dts->trio[2] = Eval::NNUE::Features::Trio::partners(src_board, oldPc, s);
 
     const u64 old_outgoing = outgoing_threats(oldPc, pbit, closest);
     const u64 old_incoming = incoming_threats(oldPc, pbit, closest);
